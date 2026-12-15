@@ -7,6 +7,7 @@
 [![Dual-Core Async](https://img.shields.io/badge/Engine-Zero--Slash%20Router%20%2B%204--Slot%20Async-3B82F6)](#whats-new-vs-upstream-geminidock)
 [![Bilingual Sidebar](https://img.shields.io/badge/Sidebar-Auto%20ZH%2FEN%20Task%20Kanban-8B5CF6)](#bilingual-sidebar-task-kanban)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+[![Follow on X](https://img.shields.io/badge/X-@Keep__Liu-000000?logo=x&logoColor=white)](https://x.com/Keep_Liu)
 
 > **Turn Antigravity (Foreground Presentation CPU) + Local Gemini App (4-Slot Background GPU Pool) into a zero-friction, self-routing dual-core powerhouse.**
 > Forget manual `/ga` slash commands. Offload heavy codebase scans, deep web research, refactoring, and unit tests asynchronously while Antigravity stays 100% responsive on foreground UI & verification — plus an **auto-updating Chinese/English sidebar task kanban** and **curated Antigravity productivity rules**.
@@ -105,5 +106,6 @@ bash ~/.local/share/antigravity-turbo/uninstall.sh
 
 ## License & Credits
 
+- **Author**: Follow **[@Keep_Liu on X](https://x.com/Keep_Liu)** for Antigravity workflows, dual-core optimization tips, and Windows support updates.
 - Built upon **[hejingzhouai/geminidock](https://github.com/hejingzhouai/geminidock)** (MIT License).
 - Released under the **[MIT License](LICENSE)**.

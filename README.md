@@ -7,6 +7,7 @@
 [![Dual-Core Async](https://img.shields.io/badge/双核引擎-免%20%2Fga%20自动分诊%20%2B%204槽异步并发-3B82F6)](#核心迭代超越原项目的-6-大跃迁)
 [![Bilingual Sidebar](https://img.shields.io/badge/左侧看板-中英双语一键切换-8B5CF6)](#左侧会话栏自动任务看板支持一句话切英文)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+[![Follow on X](https://img.shields.io/badge/X-@Keep__Liu-000000?logo=x&logoColor=white)](https://x.com/Keep_Liu)
 
 > **让 Antigravity（前台展示总导演）× 本机 Gemini App（后台 4 槽并发算力池）全自动双核狂飙。**
 > 不用记 `/ga` 斜杠、不卡死主窗口、自动把吃灰的 Gemini App 独立额度烧起来干重活；顺手把 Antigravity 左侧杂乱的会话列表升级成 **中/英双语实时任务看板**，并附赠经过实战打磨的 **反重力桌面增效规则包**。
@@ -201,5 +202,6 @@ bash tests/run_all.sh
 
 ## 致谢与协议
 
+- **作者主页**：关注 X (Twitter) **[@Keep_Liu](https://x.com/Keep_Liu)** 获取 Antigravity 实战工作流、双核提效技巧与 Windows 适配最新进展。
 - 衷心感谢 **[hejingzhouai/geminidock](https://github.com/hejingzhouai/geminidock)** 开源社区打造的 macOS 原生 Gemini App 后台调度底座。
 - 本项目采用 **[MIT License](LICENSE)** 开源，欢迎 Star、Fork、提 Issue 与 PR！
