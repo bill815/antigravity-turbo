@@ -1,0 +1,7 @@
+{
+  "name": "ga-auto-router",
+  "author": {
+    "name": "Antigravity Turbo"
+  },
+  "description": "Zero-slash dual-core auto-router for Antigravity + Gemini App: classifies tasks by mount status, live pool slots, context pressure, and workload profile."
+}

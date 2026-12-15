@@ -1,0 +1,12 @@
+{
+  "ga-auto-router": {
+    "enabled": true,
+    "PreInvocation": [
+      {
+        "type": "command",
+        "command": "./hook.sh PreInvocation",
+        "timeout": 8
+      }
+    ]
+  }
+}

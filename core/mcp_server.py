@@ -1,0 +1,693 @@
+#!/usr/bin/env python3
+"""Dual-core stdio MCP server for gemini-app-run (zero third-party dependencies, Python 3.9+).
+
+Supports:
+- dispatch / followup / status (100% backwards-compatible)
+- dispatch_async: non-blocking background dispatch (enables AGY foreground + GA parallel compute)
+- collect: non-blocking or bounded-wait collector for one or all async jobs
+- stats: dual-core telemetry & estimated token savings summary
+"""
+
+from __future__ import annotations
+
+import datetime
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+import uuid
+from pathlib import Path
+
+SCRIPT_DIR = Path(__file__).resolve().parent
+_DEFAULT_BIN = SCRIPT_DIR / "gemini-app-run"
+CLI_BIN = Path(
+    os.environ.get("GEMINI_APP_RUN_BIN")
+    or (str(_DEFAULT_BIN) if _DEFAULT_BIN.exists() else (shutil.which("gemini-app-run") or str(_DEFAULT_BIN)))
+)
+STATE_DIR = Path(os.environ.get("GEMINI_APP_RUN_STATE_DIR", "/tmp/gemini-app-run-state"))
+ASYNC_JOBS_DIR = STATE_DIR / "async_jobs"
+STATS_FILE = Path(
+    os.environ.get(
+        "GA_ROUTER_STATS_FILE",
+        str(Path.home() / ".gemini" / "antigravity" / "scratch" / "ga-router-stats.jsonl"),
+    )
+)
+DEFAULT_MAX_IDLE_PER_MOUNT = "4"
+JOB_RETENTION_SEC = 24 * 3600
+
+_STANDARD_PATHS = [
+    "/opt/homebrew/bin",
+    "/opt/homebrew/sbin",
+    "/usr/local/bin",
+    str(Path.home() / ".local" / "bin"),
+    "/usr/bin",
+    "/bin",
+    "/usr/sbin",
+    "/sbin",
+]
+
+
+def _subprocess_env() -> dict[str, str]:
+    env = os.environ.copy()
+    cur = [p for p in env.get("PATH", "").split(":") if p]
+    for p in _STANDARD_PATHS:
+        if p not in cur:
+            cur.append(p)
+    env["PATH"] = ":".join(cur)
+    env.setdefault("GEMINI_APP_RUN_MAX_IDLE_PER_MOUNT", DEFAULT_MAX_IDLE_PER_MOUNT)
+    return env
+
+
+SERVER_INFO = {"name": "gemini-app", "version": "2.0.0"}
+PROTOCOL_VERSION = "2024-11-05"
+
+TOOLS = [
+    {
+        "name": "dispatch",
+        "description": "向本机 Gemini App 任务模式同步派发一件新任务并等待 result.md 完成。",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "dir": {"type": "string", "description": "目标项目文件夹绝对路径"},
+                "brief_text": {"type": "string", "description": "任务书正文内容"},
+                "label": {"type": "string", "description": "可选：简短中文任务标签（用于双核战报）", "default": ""},
+                "heavy": {
+                    "type": "boolean",
+                    "description": "是否启用 GA 最强思考档（自动在任务书首行加 [重]）",
+                    "default": False,
+                },
+                "timeout": {"type": "number", "description": "超时时间（分钟），默认 15", "default": 15},
+            },
+            "required": ["dir", "brief_text"],
+        },
+    },
+    {
+        "name": "dispatch_async",
+        "description": "非阻塞异步派发任务到本机 Gemini App 后台并立即返回 job_id，不卡住反重力前台（支持多单并发与 [重] 最强思考档）。",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "dir": {"type": "string", "description": "目标项目文件夹绝对路径"},
+                "brief_text": {"type": "string", "description": "任务书正文内容"},
+                "label": {"type": "string", "description": "简短中文任务标签（如：全仓排查 / 补单测）", "default": ""},
+                "heavy": {
+                    "type": "boolean",
+                    "description": "是否启用 GA 最强思考档（自动在任务书首行加 [重]）",
+                    "default": False,
+                },
+                "timeout": {"type": "number", "description": "超时时间（分钟），默认 15", "default": 15},
+                "conv_id": {"type": "string", "description": "可选：在已有会话 ID 上异步追问", "default": ""},
+            },
+            "required": ["dir", "brief_text"],
+        },
+    },
+    {
+        "name": "collect",
+        "description": "查看或收取异步派发的 Gemini App 任务结果。不传 job_id 返回全部最近异步任务清单；传 wait_sec>0 可阻塞等待至完成或超时。",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "job_id": {"type": "string", "description": "可选：dispatch_async 返回的 job_id；留空则列出全部任务", "default": ""},
+                "wait_sec": {
+                    "type": "number",
+                    "description": "等待秒数（默认 0 立即返回当前进度；单次建议 <=180）",
+                    "default": 0,
+                },
+                "include_full_result": {
+                    "type": "boolean",
+                    "description": "完成后是否返回完整 result.md 正文（默认 true）",
+                    "default": True,
+                },
+            },
+        },
+    },
+    {
+        "name": "followup",
+        "description": "在已有 Gemini App 对话（conv_id）中继续追问并等待结果。",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "conv_id": {"type": "string", "description": "要追问的会话 ID"},
+                "dir": {"type": "string", "description": "目标项目文件夹绝对路径"},
+                "text": {"type": "string", "description": "追问内容"},
+                "timeout": {"type": "number", "description": "超时时间（分钟），默认 15", "default": 15},
+            },
+            "required": ["conv_id", "dir", "text"],
+        },
+    },
+    {
+        "name": "status",
+        "description": "查看 gemini-app-run 当前在跑和最近的任务状态。",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "all": {"type": "boolean", "description": "是否包含全部历史任务", "default": False},
+            },
+        },
+    },
+    {
+        "name": "stats",
+        "description": "查看反重力 + GA 双核分流战报：接单数、成功率、总算力耗时、估算节省主控 Token 与当前槽位水位。",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "days": {"type": "number", "description": "统计最近几天（默认 7，0 表示全部）", "default": 7},
+            },
+        },
+    },
+]
+
+
+def _apply_heavy_marker(brief_text: str, heavy: bool) -> str:
+    text = brief_text or ""
+    if not heavy:
+        return text
+    first_non_empty = ""
+    for ln in text.splitlines():
+        if ln.strip():
+            first_non_empty = ln.strip()
+            break
+    if "[重]" in first_non_empty or "[方案]" in first_non_empty:
+        return text
+    return f"[重] {text.lstrip()}"
+
+
+def _estimate_saved_tokens(brief_text: str, result_text: str, duration_sec: float, heavy: bool) -> int:
+    """保守估算 GA 替反重力承担的上下文/生成 Token 消耗（仅作参考指标，明确标注估算）。"""
+    io_chars = len(brief_text) + len(result_text)
+    base_io = int(io_chars * 0.75)
+    # GA 后台读多文件/多次工具探索的隐形上下文放大：按运行分钟与档位做保守估计
+    compute_factor = 6000 if heavy else 3500
+    duration_est = int(max(0.0, duration_sec) / 60.0 * compute_factor)
+    return max(1500, base_io + duration_est)
+
+
+def _record_stat(entry: dict) -> None:
+    try:
+        STATS_FILE.parent.mkdir(parents=True, exist_ok=True)
+        with STATS_FILE.open("a", encoding="utf-8") as fh:
+            fh.write(json.dumps(entry, ensure_ascii=False) + "\n")
+    except OSError:
+        pass
+
+
+def _find_conv_id_for_result(result_path: str) -> str:
+    tasks_dir = STATE_DIR / "tasks"
+    if not tasks_dir.is_dir():
+        return ""
+    for path in sorted(tasks_dir.glob("*.json"), key=lambda p: p.stat().st_mtime, reverse=True):
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+            if data.get("result_path") == result_path and data.get("conv_id"):
+                return str(data["conv_id"])
+        except Exception:
+            continue
+    return ""
+
+
+def _pid_alive(pid: int) -> bool:
+    if pid <= 0:
+        return False
+    try:
+        os.kill(pid, 0)
+        return True
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    except OSError:
+        return False
+
+
+def _cleanup_old_async_jobs() -> None:
+    if not ASYNC_JOBS_DIR.is_dir():
+        return
+    cutoff = time.time() - JOB_RETENTION_SEC
+    try:
+        for path in ASYNC_JOBS_DIR.iterdir():
+            try:
+                if path.stat().st_mtime < cutoff:
+                    path.unlink()
+            except OSError:
+                continue
+    except OSError:
+        pass
+
+
+def _run_dispatch(
+    project_dir: str,
+    brief_text: str,
+    timeout: float,
+    conv_id: str = "",
+    heavy: bool = False,
+    label: str = "",
+) -> dict:
+    final_brief = _apply_heavy_marker(brief_text, heavy)
+    t0 = time.monotonic()
+    with tempfile.NamedTemporaryFile("w", suffix=".md", prefix="mcp-brief-", delete=False, encoding="utf-8") as tf:
+        tf.write(final_brief)
+        brief_path = tf.name
+    try:
+        cmd = [str(CLI_BIN), "--dir", project_dir, "--brief", brief_path, "--timeout", str(timeout)]
+        if conv_id:
+            cmd.extend(["--conv-id", conv_id])
+        proc = subprocess.run(cmd, capture_output=True, text=True, env=_subprocess_env())
+        dur = round(max(0.0, time.monotonic() - t0), 2)
+        if proc.returncode != 0:
+            err = (proc.stderr or proc.stdout or f"exit {proc.returncode}").strip()
+            _record_stat(
+                {
+                    "ts": round(time.time(), 2),
+                    "iso": datetime.datetime.now().isoformat(timespec="seconds"),
+                    "mode": "followup" if conv_id else "sync",
+                    "dir": project_dir,
+                    "label": label or Path(project_dir).name,
+                    "heavy": bool(heavy),
+                    "ok": False,
+                    "returncode": proc.returncode,
+                    "duration_sec": dur,
+                    "saved_tokens_est": 0,
+                    "error": err[:240],
+                }
+            )
+            return {"isError": True, "content": [{"type": "text", "text": f"执行失败 (exit {proc.returncode}): {err}"}]}
+        result_path = (proc.stdout or "").strip().splitlines()[-1] if (proc.stdout or "").strip() else ""
+        result_text = ""
+        if result_path and Path(result_path).is_file():
+            result_text = Path(result_path).read_text(encoding="utf-8", errors="replace")
+        found_cid = conv_id or (_find_conv_id_for_result(result_path) if result_path else "")
+        saved_est = _estimate_saved_tokens(final_brief, result_text, dur, heavy)
+        _record_stat(
+            {
+                "ts": round(time.time(), 2),
+                "iso": datetime.datetime.now().isoformat(timespec="seconds"),
+                "mode": "followup" if conv_id else "sync",
+                "dir": project_dir,
+                "label": label or Path(project_dir).name,
+                "heavy": bool(heavy),
+                "ok": True,
+                "returncode": 0,
+                "duration_sec": dur,
+                "conv_id": found_cid,
+                "result_path": result_path,
+                "result_bytes": len(result_text.encode("utf-8")),
+                "saved_tokens_est": saved_est,
+            }
+        )
+        payload = {
+            "result_path": result_path,
+            "conv_id": found_cid,
+            "duration_sec": dur,
+            "saved_tokens_est": saved_est,
+            "result": result_text,
+        }
+        return {"content": [{"type": "text", "text": json.dumps(payload, ensure_ascii=False, indent=2)}]}
+    finally:
+        try:
+            os.unlink(brief_path)
+        except OSError:
+            pass
+
+
+def _run_dispatch_async(
+    project_dir: str,
+    brief_text: str,
+    timeout: float,
+    conv_id: str = "",
+    heavy: bool = False,
+    label: str = "",
+) -> dict:
+    ASYNC_JOBS_DIR.mkdir(parents=True, exist_ok=True)
+    _cleanup_old_async_jobs()
+
+    ts_tag = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
+    job_id = f"ga-{ts_tag}-{uuid.uuid4().hex[:6]}"
+    final_brief = _apply_heavy_marker(brief_text, heavy)
+
+    brief_path = ASYNC_JOBS_DIR / f"{job_id}.brief.md"
+    meta_path = ASYNC_JOBS_DIR / f"{job_id}.meta.json"
+    done_path = ASYNC_JOBS_DIR / f"{job_id}.done.json"
+    out_log = ASYNC_JOBS_DIR / f"{job_id}.out.log"
+    err_log = ASYNC_JOBS_DIR / f"{job_id}.err.log"
+
+    brief_path.write_text(final_brief, encoding="utf-8")
+    started_ts = time.time()
+    meta = {
+        "job_id": job_id,
+        "dir": project_dir,
+        "label": label or Path(project_dir).name,
+        "heavy": bool(heavy),
+        "timeout": float(timeout),
+        "conv_id": conv_id or "",
+        "brief_path": str(brief_path),
+        "done_path": str(done_path),
+        "out_log": str(out_log),
+        "err_log": str(err_log),
+        "started_ts": round(started_ts, 3),
+        "started_at": datetime.datetime.now().isoformat(timespec="seconds"),
+        "pid": 0,
+    }
+    meta_path.write_text(json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8")
+
+    with out_log.open("wb") as fout, err_log.open("wb") as ferr:
+        proc = subprocess.Popen(
+            [sys.executable, str(Path(__file__).resolve()), "--run-job", str(meta_path)],
+            stdin=subprocess.DEVNULL,
+            stdout=fout,
+            stderr=ferr,
+            start_new_session=True,
+            env=_subprocess_env(),
+        )
+    meta["pid"] = proc.pid
+    meta_path.write_text(json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8")
+
+    payload = {
+        "job_id": job_id,
+        "pid": proc.pid,
+        "status": "running",
+        "dir": project_dir,
+        "label": meta["label"],
+        "heavy": meta["heavy"],
+        "started_at": meta["started_at"],
+        "hint": "已异步派发到 Gemini App 后台，主控可立刻并发派下一单或继续前台展示；稍后调 collect(job_id) 收菜。",
+    }
+    return {"content": [{"type": "text", "text": json.dumps(payload, ensure_ascii=False, indent=2)}]}
+
+
+def _execute_async_job_worker(meta_path_str: str) -> int:
+    meta_path = Path(meta_path_str)
+    meta = json.loads(meta_path.read_text(encoding="utf-8"))
+    done_path = Path(meta["done_path"])
+    brief_path = Path(meta["brief_path"])
+    project_dir = meta["dir"]
+    timeout = float(meta.get("timeout", 15))
+    conv_id = str(meta.get("conv_id") or "")
+    heavy = bool(meta.get("heavy", False))
+    label = str(meta.get("label") or Path(project_dir).name)
+    brief_text = brief_path.read_text(encoding="utf-8", errors="replace") if brief_path.is_file() else ""
+
+    cmd = [str(CLI_BIN), "--dir", project_dir, "--brief", str(brief_path), "--timeout", str(timeout)]
+    if conv_id:
+        cmd.extend(["--conv-id", conv_id])
+
+    t0 = time.monotonic()
+    proc = subprocess.run(cmd, capture_output=True, text=True, env=_subprocess_env())
+    dur = round(max(0.0, time.monotonic() - t0), 2)
+
+    stdout_text = (proc.stdout or "").strip()
+    stderr_text = (proc.stderr or "").strip()
+    result_path = stdout_text.splitlines()[-1] if stdout_text else ""
+    result_text = ""
+    if proc.returncode == 0 and result_path and Path(result_path).is_file():
+        result_text = Path(result_path).read_text(encoding="utf-8", errors="replace")
+    found_cid = conv_id or (_find_conv_id_for_result(result_path) if result_path else "")
+    ok = proc.returncode == 0
+    saved_est = _estimate_saved_tokens(brief_text, result_text, dur, heavy) if ok else 0
+
+    done_payload = {
+        "job_id": meta["job_id"],
+        "dir": project_dir,
+        "label": label,
+        "heavy": heavy,
+        "status": "done" if ok else "failed",
+        "ok": ok,
+        "returncode": proc.returncode,
+        "duration_sec": dur,
+        "started_at": meta.get("started_at", ""),
+        "finished_at": datetime.datetime.now().isoformat(timespec="seconds"),
+        "conv_id": found_cid,
+        "result_path": result_path,
+        "result_bytes": len(result_text.encode("utf-8")),
+        "saved_tokens_est": saved_est,
+        "error": "" if ok else (stderr_text or stdout_text or f"exit {proc.returncode}")[:1000],
+    }
+    tmp_done = done_path.with_suffix(".done.tmp")
+    tmp_done.write_text(json.dumps(done_payload, ensure_ascii=False, indent=2), encoding="utf-8")
+    tmp_done.replace(done_path)
+
+    _record_stat(
+        {
+            "ts": round(time.time(), 2),
+            "iso": done_payload["finished_at"],
+            "mode": "async",
+            "job_id": meta["job_id"],
+            "dir": project_dir,
+            "label": label,
+            "heavy": heavy,
+            "ok": ok,
+            "returncode": proc.returncode,
+            "duration_sec": dur,
+            "conv_id": found_cid,
+            "result_path": result_path,
+            "result_bytes": done_payload["result_bytes"],
+            "saved_tokens_est": saved_est,
+            "error": done_payload["error"][:240],
+        }
+    )
+    return 0 if ok else proc.returncode
+
+
+def _read_single_job_state(job_id: str, include_full_result: bool = True) -> dict | None:
+    meta_path = ASYNC_JOBS_DIR / f"{job_id}.meta.json"
+    done_path = ASYNC_JOBS_DIR / f"{job_id}.done.json"
+    if not meta_path.is_file() and not done_path.is_file():
+        return None
+
+    if done_path.is_file():
+        data = json.loads(done_path.read_text(encoding="utf-8"))
+        if include_full_result and data.get("ok") and data.get("result_path"):
+            rp = Path(data["result_path"])
+            if rp.is_file():
+                data["result"] = rp.read_text(encoding="utf-8", errors="replace")
+        return data
+
+    meta = json.loads(meta_path.read_text(encoding="utf-8"))
+    pid = int(meta.get("pid") or 0)
+    elapsed = round(max(0.0, time.time() - float(meta.get("started_ts") or time.time())), 1)
+    if _pid_alive(pid):
+        return {
+            "job_id": job_id,
+            "status": "running",
+            "pid": pid,
+            "dir": meta.get("dir", ""),
+            "label": meta.get("label", ""),
+            "heavy": bool(meta.get("heavy", False)),
+            "started_at": meta.get("started_at", ""),
+            "elapsed_sec": elapsed,
+        }
+    err_log = Path(meta.get("err_log") or "")
+    err_tail = err_log.read_text(encoding="utf-8", errors="replace")[-500:] if err_log.is_file() else ""
+    return {
+        "job_id": job_id,
+        "status": "failed",
+        "ok": False,
+        "pid": pid,
+        "dir": meta.get("dir", ""),
+        "label": meta.get("label", ""),
+        "elapsed_sec": elapsed,
+        "error": err_tail or "后台进程已意外退出且未生成 done.json",
+    }
+
+
+def _run_collect(job_id: str = "", wait_sec: float = 0.0, include_full_result: bool = True) -> dict:
+    ASYNC_JOBS_DIR.mkdir(parents=True, exist_ok=True)
+    if job_id:
+        deadline = time.monotonic() + max(0.0, float(wait_sec or 0.0))
+        while True:
+            state = _read_single_job_state(job_id, include_full_result=include_full_result)
+            if state is None:
+                return {"isError": True, "content": [{"type": "text", "text": f"未找到异步任务：{job_id}"}]}
+            if state.get("status") != "running" or time.monotonic() >= deadline:
+                return {"content": [{"type": "text", "text": json.dumps(state, ensure_ascii=False, indent=2)}]}
+            time.sleep(0.5)
+
+    # 列出全部最近异步任务
+    job_ids: list[str] = []
+    seen = set()
+    for p in sorted(ASYNC_JOBS_DIR.glob("*.meta.json"), key=lambda x: x.stat().st_mtime, reverse=True):
+        jid = p.name[: -len(".meta.json")]
+        if jid not in seen:
+            seen.add(jid)
+            job_ids.append(jid)
+    jobs = []
+    counts = {"running": 0, "done": 0, "failed": 0}
+    for jid in job_ids[:20]:
+        st = _read_single_job_state(jid, include_full_result=False)
+        if st:
+            jobs.append(st)
+            s = st.get("status", "failed")
+            if s in counts:
+                counts[s] += 1
+    payload = {
+        "counts": counts,
+        "jobs": jobs,
+    }
+    return {"content": [{"type": "text", "text": json.dumps(payload, ensure_ascii=False, indent=2)}]}
+
+
+def _run_status(show_all: bool = False) -> dict:
+    cmd = [str(CLI_BIN), "status"]
+    if show_all:
+        cmd.append("--all")
+    proc = subprocess.run(cmd, capture_output=True, text=True, env=_subprocess_env())
+    text = (proc.stdout or proc.stderr or "").strip()
+    return {
+        "isError": proc.returncode != 0,
+        "content": [{"type": "text", "text": text or f"exit {proc.returncode}"}],
+    }
+
+
+def _read_pool_summary() -> dict:
+    pool_file = STATE_DIR / "conv_pool.json"
+    if not pool_file.is_file():
+        return {"total": 0, "idle": 0, "busy": 0, "mounts": []}
+    try:
+        data = json.loads(pool_file.read_text(encoding="utf-8"))
+        convs = data.get("conversations") or {}
+        idle = 0
+        busy = 0
+        mounts = set()
+        for entry in convs.values():
+            if not isinstance(entry, dict):
+                continue
+            if entry.get("mount_dir"):
+                mounts.add(str(entry["mount_dir"]))
+            if entry.get("status") == "busy" and _pid_alive(int(entry.get("busy_pid") or 0)):
+                busy += 1
+            else:
+                idle += 1
+        return {"total": idle + busy, "idle": idle, "busy": busy, "mounts": sorted(mounts)}
+    except Exception:
+        return {"total": 0, "idle": 0, "busy": 0, "mounts": []}
+
+
+def _run_stats(days: float = 7.0) -> dict:
+    cutoff = (time.time() - days * 86400.0) if days and days > 0 else 0.0
+    rows: list[dict] = []
+    if STATS_FILE.is_file():
+        for line in STATS_FILE.read_text(encoding="utf-8", errors="replace").splitlines():
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                item = json.loads(line)
+                if float(item.get("ts") or 0.0) >= cutoff:
+                    rows.append(item)
+            except Exception:
+                continue
+    total = len(rows)
+    ok_rows = [r for r in rows if r.get("ok")]
+    total_dur = round(sum(float(r.get("duration_sec") or 0.0) for r in rows), 1)
+    saved_tokens = sum(int(r.get("saved_tokens_est") or 0) for r in ok_rows)
+    heavy_cnt = sum(1 for r in rows if r.get("heavy"))
+    async_cnt = sum(1 for r in rows if r.get("mode") == "async")
+
+    payload = {
+        "window_days": days,
+        "ga_jobs_total": total,
+        "ga_jobs_ok": len(ok_rows),
+        "success_rate_pct": round(len(ok_rows) / total * 100.0, 1) if total else 0.0,
+        "async_jobs": async_cnt,
+        "heavy_tier_jobs": heavy_cnt,
+        "total_ga_compute_sec": total_dur,
+        "estimated_agy_tokens_saved": saved_tokens,
+        "pool": _read_pool_summary(),
+        "recent_jobs": rows[-5:],
+        "stats_file": str(STATS_FILE),
+    }
+    return {"content": [{"type": "text", "text": json.dumps(payload, ensure_ascii=False, indent=2)}]}
+
+
+def handle_request(req: dict) -> dict | None:
+    method = req.get("method")
+    req_id = req.get("id")
+    params = req.get("params") or {}
+
+    if method == "notifications/initialized" or req_id is None:
+        return None
+
+    if method == "initialize":
+        return {
+            "jsonrpc": "2.0",
+            "id": req_id,
+            "result": {
+                "protocolVersion": PROTOCOL_VERSION,
+                "capabilities": {"tools": {}},
+                "serverInfo": SERVER_INFO,
+            },
+        }
+    if method == "ping":
+        return {"jsonrpc": "2.0", "id": req_id, "result": {}}
+    if method == "tools/list":
+        return {"jsonrpc": "2.0", "id": req_id, "result": {"tools": TOOLS}}
+    if method == "tools/call":
+        name = params.get("name")
+        args = params.get("arguments") or {}
+        if name == "dispatch":
+            res = _run_dispatch(
+                args["dir"],
+                args["brief_text"],
+                float(args.get("timeout", 15)),
+                heavy=bool(args.get("heavy", False)),
+                label=str(args.get("label", "")),
+            )
+        elif name == "dispatch_async":
+            res = _run_dispatch_async(
+                args["dir"],
+                args["brief_text"],
+                float(args.get("timeout", 15)),
+                conv_id=str(args.get("conv_id", "")),
+                heavy=bool(args.get("heavy", False)),
+                label=str(args.get("label", "")),
+            )
+        elif name == "collect":
+            res = _run_collect(
+                job_id=str(args.get("job_id", "")),
+                wait_sec=float(args.get("wait_sec", 0)),
+                include_full_result=bool(args.get("include_full_result", True)),
+            )
+        elif name == "followup":
+            res = _run_dispatch(
+                args["dir"],
+                args["text"],
+                float(args.get("timeout", 15)),
+                conv_id=args["conv_id"],
+            )
+        elif name == "status":
+            res = _run_status(bool(args.get("all", False)))
+        elif name == "stats":
+            res = _run_stats(float(args.get("days", 7)))
+        else:
+            return {"jsonrpc": "2.0", "id": req_id, "error": {"code": -32601, "message": f"Unknown tool: {name}"}}
+        return {"jsonrpc": "2.0", "id": req_id, "result": res}
+
+    return {"jsonrpc": "2.0", "id": req_id, "error": {"code": -32601, "message": f"Method not found: {method}"}}
+
+
+def main() -> int:
+    if len(sys.argv) >= 3 and sys.argv[1] == "--run-job":
+        return _execute_async_job_worker(sys.argv[2])
+
+    for raw in sys.stdin:
+        line = raw.strip()
+        if not line:
+            continue
+        try:
+            req = json.loads(line)
+        except json.JSONDecodeError as exc:
+            resp = {"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": f"Parse error: {exc}"}}
+            sys.stdout.write(json.dumps(resp, ensure_ascii=False) + "\n")
+            sys.stdout.flush()
+            continue
+        resp = handle_request(req)
+        if resp is not None:
+            sys.stdout.write(json.dumps(resp, ensure_ascii=False) + "\n")
+            sys.stdout.flush()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

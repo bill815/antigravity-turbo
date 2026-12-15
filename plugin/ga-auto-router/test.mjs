@@ -1,0 +1,82 @@
+#!/usr/bin/env node
+import assert from "node:assert/strict";
+import { decideRoute } from "./hook.mjs";
+
+const MOCK_POOL = { exists: true, total: 4, idle: 4, busy: 0, mounts: ["/Users/demo/workspace"] };
+const CWD = "/Users/demo/workspace/my-app";
+
+// 1. Tier A (silent): quick Q&A, meta commands, privileged ops, explicit local override
+for (const text of [
+  "你好",
+  "thanks",
+  "1+1=?",
+  "看下双核战报",
+  "我要英文的",
+  "switch sidebar titles to English",
+  "git push origin main",
+  "帮我全仓重构，但你直接做",
+  "Refactor the auth module, do it yourself",
+]) {
+  const res = decideRoute({ inputText: text, cwd: CWD, pool: MOCK_POOL, appRunning: true, contextTokens: 10000 });
+  assert.equal(res.route, "A", `Expected A for "${text}", got ${res.route}`);
+  assert.equal(res.message, "");
+}
+
+// 2. Tier B (Chinese + English compute-heavy)
+for (const [text, expectHeavy] of [
+  ["帮我全仓排查登录超时原因", true],
+  ["Write unit tests and regression tests for the billing module", false],
+  ["Deep dive competitor research on local AI coding tools", true],
+]) {
+  const res = decideRoute({ inputText: text, cwd: CWD, pool: MOCK_POOL, appRunning: true, contextTokens: 12000 });
+  assert.equal(res.route, "B", `Expected B for "${text}", got ${res.route}`);
+  assert.equal(res.heavy, expectHeavy);
+}
+
+// 3. Tier C (Dual-core parallel: compute + display)
+for (const text of [
+  "深度调研这 3 个开源框架并帮我做一个高颜值前端对比看板",
+  "Audit the codebase performance bottlenecks and build an interactive dashboard",
+]) {
+  const res = decideRoute({ inputText: text, cwd: CWD, pool: MOCK_POOL, appRunning: true, contextTokens: 15000 });
+  assert.equal(res.route, "C", `Expected C for "${text}", got ${res.route}`);
+  assert.equal(res.heavy, true);
+}
+
+// 4. Mode off vs explicit force GA
+assert.equal(
+  decideRoute({ inputText: "全仓重构这个项目", cwd: CWD, pool: MOCK_POOL, appRunning: true, mode: "off" }).route,
+  "A",
+);
+assert.equal(
+  decideRoute({ inputText: "丢后台跑一下单测", cwd: CWD, pool: MOCK_POOL, appRunning: true, mode: "off" }).route,
+  "FORCE_B",
+);
+
+// 5. High-context dynamic throttle (>60k tokens)
+assert.equal(
+  decideRoute({
+    inputText: "Check these config files for timeout values and ports",
+    cwd: CWD,
+    pool: MOCK_POOL,
+    appRunning: true,
+    contextTokens: 75000,
+    mode: "aggressive",
+  }).route,
+  "B",
+);
+
+// 6. Unmounted / Offline / Full pool graceful silent fallback
+assert.equal(decideRoute({ inputText: "Refactor everything", cwd: "/tmp/other", pool: MOCK_POOL, appRunning: true }).route, "A");
+assert.equal(decideRoute({ inputText: "Refactor everything", cwd: CWD, pool: MOCK_POOL, appRunning: false }).route, "A");
+assert.equal(
+  decideRoute({
+    inputText: "Refactor everything",
+    cwd: CWD,
+    pool: { exists: true, total: 4, idle: 0, busy: 4, mounts: ["/Users/demo/workspace"] },
+    appRunning: true,
+  }).route,
+  "A",
+);
+
+console.log("ALL PORTABLE GA-AUTO-ROUTER TESTS PASSED!");
