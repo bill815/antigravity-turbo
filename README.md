@@ -120,8 +120,8 @@ flowchart LR
 如果你更喜欢自己掌控每一步（不让 AI 代装），按下面 4 步 3 分钟即可搞定：
 
 ### 环境要求
-- **硬件**：Apple Silicon Mac（M1 / M2 / M3 / M4+ `arm64`，不支持 Intel Mac / Windows）
-- **系统**：macOS 15 (Sequoia) 及以上
+- **当前已实机验证支持**：**Apple Silicon Mac（M1–M4+ `arm64`）+ macOS 15 (Sequoia)+**
+- **🪟 Windows 支持规划**：上游原项目仅支持 macOS；我们已完成 Windows 跨平台评估（左侧双语看板、自动分诊 Hook 与增效规则 80%+ 可直接复用，后台驱动规划了原生 UIA 与通用兜底双路线），完整的真机验证与适配清单见 👉 **[Windows 适配路线图 (docs/WINDOWS_ROADMAP.md)](docs/WINDOWS_ROADMAP.md)**，即将启动 Windows 实机迭代。
 - **客户端**：已安装并登录 Google 官方 `/Applications/Gemini.app`，且账号已开通 **任务（Task）模式**
 - **基础工具**：macOS 自带 Python 3.9+（零 pip 依赖）、Node.js 18+、Xcode Command Line Tools（`xcode-select --install`）
 
@@ -188,6 +188,7 @@ antigravity-turbo/
 ├── tools/conv-cli/                  # 左侧会话中/英双语自动命名与状态看板
 ├── prompts/                         # 脱敏通用版反重力桌面增效规则（中/英）
 ├── skills/gemini-app/SKILL.md       # 宿主调度技能（仅装至 ~/.agents/skills/ 防套娃）
+├── docs/WINDOWS_ROADMAP.md          # Windows 适配评估与真机迭代任务清单
 └── tests/run_all.sh                 # 全量单元测试 + 隐私防泄密红线扫描
 ```
 

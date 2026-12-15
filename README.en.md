@@ -76,7 +76,8 @@ Every turn automatically updates Antigravity's left sidebar with a status icon a
 ## Manual Installation
 
 ### Requirements
-- **Apple Silicon Mac** (M1–M4+ `arm64`) & **macOS 15 (Sequoia)+**
+- **Currently Verified**: **Apple Silicon Mac** (M1–M4+ `arm64`) & **macOS 15 (Sequoia)+**
+- **🪟 Windows Roadmap**: Upstream GeminiDock is macOS-only. Over 80% of Antigravity Turbo (bilingual sidebar kanban, auto-router hook, productivity rules) is already near-portable, and we have a full dual-backend plan (Windows UI Automation + fallback bridge) ready for Windows hardware testing — see **[docs/WINDOWS_ROADMAP.md](docs/WINDOWS_ROADMAP.md)**.
 - Official `/Applications/Gemini.app` signed in with **Task mode** enabled
 - macOS Python 3.9+ (zero pip dependencies), Node.js 18+, Xcode Command Line Tools (`xcode-select --install`)
 
