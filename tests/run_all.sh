@@ -158,8 +158,8 @@ hits = []
 for p in repo.rglob("*"):
     if not p.is_file():
         continue
-    rel = str(p.relative_to(repo))
-    if rel.startswith(".git/") or rel == "tests/run_all.sh":
+    rel = p.relative_to(repo).as_posix()
+    if rel.startswith(".git/") or rel in ("tests/run_all.sh", "tests/run_all.ps1"):
         continue
     try:
         text = p.read_text(encoding="utf-8")

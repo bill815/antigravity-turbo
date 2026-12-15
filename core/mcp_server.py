@@ -22,12 +22,24 @@ import uuid
 from pathlib import Path
 
 SCRIPT_DIR = Path(__file__).resolve().parent
+if str(SCRIPT_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPT_DIR))
+
+from platform_utils import (
+    IS_WINDOWS,
+    build_cli_cmd,
+    configure_utf8_stdio,
+    default_state_dir,
+    norm_path_key,
+    pid_alive as _pid_alive,
+)
+
 _DEFAULT_BIN = SCRIPT_DIR / "gemini-app-run"
 CLI_BIN = Path(
     os.environ.get("GEMINI_APP_RUN_BIN")
     or (str(_DEFAULT_BIN) if _DEFAULT_BIN.exists() else (shutil.which("gemini-app-run") or str(_DEFAULT_BIN)))
 )
-STATE_DIR = Path(os.environ.get("GEMINI_APP_RUN_STATE_DIR", "/tmp/gemini-app-run-state"))
+STATE_DIR = default_state_dir()
 ASYNC_JOBS_DIR = STATE_DIR / "async_jobs"
 STATS_FILE = Path(
     os.environ.get(
@@ -38,26 +50,36 @@ STATS_FILE = Path(
 DEFAULT_MAX_IDLE_PER_MOUNT = "4"
 JOB_RETENTION_SEC = 24 * 3600
 
-_STANDARD_PATHS = [
-    "/opt/homebrew/bin",
-    "/opt/homebrew/sbin",
-    "/usr/local/bin",
-    str(Path.home() / ".local" / "bin"),
-    "/usr/bin",
-    "/bin",
-    "/usr/sbin",
-    "/sbin",
-]
+_STANDARD_PATHS = (
+    [str(Path(sys.executable).resolve().parent), str(SCRIPT_DIR.parent / "bin"), str(Path.home() / ".local" / "bin")]
+    if IS_WINDOWS
+    else [
+        "/opt/homebrew/bin",
+        "/opt/homebrew/sbin",
+        "/usr/local/bin",
+        str(Path.home() / ".local" / "bin"),
+        "/usr/bin",
+        "/bin",
+        "/usr/sbin",
+        "/sbin",
+    ]
+)
 
 
 def _subprocess_env() -> dict[str, str]:
     env = os.environ.copy()
-    cur = [p for p in env.get("PATH", "").split(":") if p]
+    sep = os.pathsep
+    cur = [p for p in env.get("PATH", "").split(sep) if p]
+    cur_lower = {p.lower() for p in cur} if IS_WINDOWS else set(cur)
     for p in _STANDARD_PATHS:
-        if p not in cur:
+        key = p.lower() if IS_WINDOWS else p
+        if p and key not in cur_lower:
             cur.append(p)
-    env["PATH"] = ":".join(cur)
+            cur_lower.add(key)
+    env["PATH"] = sep.join(cur)
     env.setdefault("GEMINI_APP_RUN_MAX_IDLE_PER_MOUNT", DEFAULT_MAX_IDLE_PER_MOUNT)
+    env.setdefault("PYTHONIOENCODING", "utf-8")
+    env.setdefault("PYTHONUTF8", "1")
     return env
 
 
@@ -198,28 +220,15 @@ def _find_conv_id_for_result(result_path: str) -> str:
     tasks_dir = STATE_DIR / "tasks"
     if not tasks_dir.is_dir():
         return ""
+    want = norm_path_key(result_path)
     for path in sorted(tasks_dir.glob("*.json"), key=lambda p: p.stat().st_mtime, reverse=True):
         try:
             data = json.loads(path.read_text(encoding="utf-8"))
-            if data.get("result_path") == result_path and data.get("conv_id"):
+            if norm_path_key(data.get("result_path") or "") == want and data.get("conv_id"):
                 return str(data["conv_id"])
         except Exception:
             continue
     return ""
-
-
-def _pid_alive(pid: int) -> bool:
-    if pid <= 0:
-        return False
-    try:
-        os.kill(pid, 0)
-        return True
-    except ProcessLookupError:
-        return False
-    except PermissionError:
-        return True
-    except OSError:
-        return False
 
 
 def _cleanup_old_async_jobs() -> None:
@@ -251,10 +260,18 @@ def _run_dispatch(
         tf.write(final_brief)
         brief_path = tf.name
     try:
-        cmd = [str(CLI_BIN), "--dir", project_dir, "--brief", brief_path, "--timeout", str(timeout)]
+        cmd = build_cli_cmd(CLI_BIN, ["--dir", project_dir, "--brief", brief_path, "--timeout", str(timeout)])
         if conv_id:
             cmd.extend(["--conv-id", conv_id])
-        proc = subprocess.run(cmd, capture_output=True, text=True, env=_subprocess_env())
+        proc = subprocess.run(
+            cmd,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            env=_subprocess_env(),
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0) if IS_WINDOWS else 0,
+        )
         dur = round(max(0.0, time.monotonic() - t0), 2)
         if proc.returncode != 0:
             err = (proc.stderr or proc.stdout or f"exit {proc.returncode}").strip()
@@ -353,16 +370,28 @@ def _run_dispatch_async(
     meta_path.write_text(json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8")
 
     with out_log.open("wb") as fout, err_log.open("wb") as ferr:
+        popen_kwargs: dict = {
+            "stdin": subprocess.DEVNULL,
+            "stdout": fout,
+            "stderr": ferr,
+            "env": _subprocess_env(),
+        }
+        if IS_WINDOWS:
+            popen_kwargs["creationflags"] = (
+                getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
+                | getattr(subprocess, "DETACHED_PROCESS", 0)
+                | getattr(subprocess, "CREATE_NO_WINDOW", 0)
+            )
+        else:
+            popen_kwargs["start_new_session"] = True
         proc = subprocess.Popen(
             [sys.executable, str(Path(__file__).resolve()), "--run-job", str(meta_path)],
-            stdin=subprocess.DEVNULL,
-            stdout=fout,
-            stderr=ferr,
-            start_new_session=True,
-            env=_subprocess_env(),
+            **popen_kwargs,
         )
     meta["pid"] = proc.pid
-    meta_path.write_text(json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8")
+    tmp_meta = meta_path.with_suffix(".meta.tmp")
+    tmp_meta.write_text(json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8")
+    tmp_meta.replace(meta_path)
 
     payload = {
         "job_id": job_id,
@@ -389,12 +418,20 @@ def _execute_async_job_worker(meta_path_str: str) -> int:
     label = str(meta.get("label") or Path(project_dir).name)
     brief_text = brief_path.read_text(encoding="utf-8", errors="replace") if brief_path.is_file() else ""
 
-    cmd = [str(CLI_BIN), "--dir", project_dir, "--brief", str(brief_path), "--timeout", str(timeout)]
+    cmd = build_cli_cmd(CLI_BIN, ["--dir", project_dir, "--brief", str(brief_path), "--timeout", str(timeout)])
     if conv_id:
         cmd.extend(["--conv-id", conv_id])
 
     t0 = time.monotonic()
-    proc = subprocess.run(cmd, capture_output=True, text=True, env=_subprocess_env())
+    proc = subprocess.run(
+        cmd,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        env=_subprocess_env(),
+        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0) if IS_WINDOWS else 0,
+    )
     dur = round(max(0.0, time.monotonic() - t0), 2)
 
     stdout_text = (proc.stdout or "").strip()
@@ -529,10 +566,16 @@ def _run_collect(job_id: str = "", wait_sec: float = 0.0, include_full_result: b
 
 
 def _run_status(show_all: bool = False) -> dict:
-    cmd = [str(CLI_BIN), "status"]
-    if show_all:
-        cmd.append("--all")
-    proc = subprocess.run(cmd, capture_output=True, text=True, env=_subprocess_env())
+    cmd = build_cli_cmd(CLI_BIN, ["status"] + (["--all"] if show_all else []))
+    proc = subprocess.run(
+        cmd,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        env=_subprocess_env(),
+        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0) if IS_WINDOWS else 0,
+    )
     text = (proc.stdout or proc.stderr or "").strip()
     return {
         "isError": proc.returncode != 0,
@@ -668,6 +711,7 @@ def handle_request(req: dict) -> dict | None:
 
 
 def main() -> int:
+    configure_utf8_stdio()
     if len(sys.argv) >= 3 and sys.argv[1] == "--run-job":
         return _execute_async_job_worker(sys.argv[2])
 

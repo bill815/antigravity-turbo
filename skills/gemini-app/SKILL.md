@@ -5,7 +5,7 @@ description: Antigravity × Gemini App dual-core async scheduler: offload coding
 
 # Antigravity × Local Gemini App (GA) Dual-Core Scheduler
 
-Offload high-token, file-verifiable compute workloads to macOS native `/Applications/Gemini.app` Task mode (up to 4 concurrent background slots, zero focus stealing), keeping Antigravity focused on high-impact visual presentation, interactive UX, host-privileged commands, and final verification.
+Offload high-token, file-verifiable compute workloads to the local official Gemini Desktop App Task mode (macOS `/Applications/Gemini.app` via `AXUIElement`, or Windows `Gemini.exe` via native `UIAutomation`, up to 4 concurrent background slots), keeping Antigravity focused on high-impact visual presentation, interactive UX, host-privileged commands, and final verification.
 
 > **Anti-Recursion Guard**: Never invoke this skill or the `gemini-app` MCP when running inside Gemini App Task mode itself.
 
@@ -34,10 +34,15 @@ Paired with the global `ga-auto-router` `PreInvocation` plugin:
 ### Seamless Fallback (If Old Session Has Not Reloaded New MCP Tools Yet)
 Use Antigravity's native background command (`WaitMsBeforeAsync=500`, `NotificationTimeoutSeconds=300`):
 ```bash
+# macOS
 GEMINI_APP_RUN_MAX_IDLE_PER_MOUNT=4 gemini-app-run --dir "<abs-project-dir>" --brief /tmp/ga-brief.md --timeout 15
+```
+```powershell
+# Windows (PowerShell)
+$env:GEMINI_APP_RUN_MAX_IDLE_PER_MOUNT="4"; gemini-app-run --dir "<abs-project-dir>" --brief "$env:TEMP\ga-brief.md" --timeout 15
 ```
 
 ## 3. Zero-Friction Brief & Fallback Rules
 - **No manual paths**: Default to the active workspace directory.
 - **Auto-complete brief**: Always specify Goal, Allowed File Scope, Verification Commands, and instruct GA to write structured sections (`结果 / 改动 / 验证 / 没做完 / 要我接手`) into `result.md` ending with `DONE`.
-- **Silent local fallback**: On auto-routing, if GA is offline, unmounted, or returns exit code 10/11/13, silently fall back to Antigravity local execution without interrupting the user. On explicit user request, run `ag-turbo doctor` and guide the missing macOS permission or folder mount.
+- **Silent local fallback**: On auto-routing, if GA is offline, unmounted, or returns exit code 10/11/13, silently fall back to Antigravity local execution without interrupting the user. On explicit user request, run `ag-turbo doctor` and guide the missing OS permission, first-run Task onboarding dialog, or folder mount.

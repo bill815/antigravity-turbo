@@ -1,8 +1,8 @@
 # 🪟 Windows 适配评估与后续迭代任务清单（Roadmap）
 
-> **当前状态**：`Antigravity Turbo v1.0` 已在 **macOS 15+ (Apple Silicon)** 上全套验证通过。本文件记录了上游兼容性实查结果、Windows 端可行性技术评估，以及准备在 Windows 真机上逐项验证落地的 **Phase 0 → Phase 4 执行清单**。
->
-> **用法提示**：在 Windows 环境中打开本仓库后，直接把本文件交给 Antigravity，按 Phase 0 探针顺序实测后逐项推进即可。
+> **当前状态**：✅ **`Antigravity Turbo` 已完成 Windows 10/11 真机实测适配（Phase 0 → Phase 3 全部落地）**！
+> - **新手图文配置教程**：👉 **[docs/WINDOWS_SETUP.md](WINDOWS_SETUP.md)**（含 6 张红框重点标注的 Windows 实机配置截图）
+> - **真机实查结论**：官方 Windows 版 Gemini 桌面客户端（Electron `v1.27.4`）已内置 `GeminiConnector.exe` 与 `connected_folders.json`，但本地关联目录开关 `ENABLE_LOCAL_FILE_SYSTEM` 处于官方分批灰度状态；我们已落地 **MIT 原创原生 Windows UI Automation 驱动（`core/uia_helper.cs`）**，通过系统自带 `.NET Framework csc.exe` 零依赖 1 秒编译，同时支持 **W1-Local（原生关联目录直读写）** 与 **W1-Bridge（免灰度等待的 UIA 自动采回答落盘 `result.md`）** 双模自适应！
 
 ---
 
@@ -57,45 +57,22 @@ flowchart LR
 
 ## 四、Windows 真机验证与迭代任务清单（Next Milestone）
 
-### Phase 0 · Windows 真机环境侦察（预计 30 分钟，第一步必做）
-- [ ] **0.1 验证 Antigravity Windows 端基础契约**
-  - 核对全局规则路径（`%USERPROFILE%\.gemini\GEMINI.md`）、MCP 配置路径（`%USERPROFILE%\.gemini\config\mcp_config.json`）、插件目录（`%USERPROFILE%\.gemini\config\plugins\`）与 `hooks.json` 的 `cmd /c` 调用行为。
-  - 在 Antigravity 内置终端运行 `node tools/conv-cli/conv-cli.mjs list`，验证 `ANTIGRAVITY_LS_ADDRESS`、`ANTIGRAVITY_CSRF_TOKEN`、`ANTIGRAVITY_CONVERSATION_ID` 是否完全一致。
-- [ ] **0.2 侦察本机 Windows Gemini Desktop App 真实形态**
-  - 确认安装包来源（Microsoft Store / 官方安装包）、进程名（如 `Gemini.exe`）、UI 框架类型（WinUI 3 / WebView2 / Electron / PWA）。
-  - 使用 Windows SDK `Inspect.exe` 或 `Accessibility Insights for Windows` 抓一遍 UI Automation 控件树，确认：
-    1. 是否已开放 **Task（任务）模式** 与 **本地关联文件夹**；
-    2. 侧边栏会话列表、输入框、发送按钮、停止按钮、确认卡片在 UIA 树中是否可读、可无焦点触发。
-- [ ] **0.3 拍板后端主路线**：若 0.2 具备 Task + 本地目录 → 优先攻克 **Phase 2A（路线 W1）**；否则先落地 **Phase 1（跨平台基础套件立即可用）+ Phase 2B（路线 W2 兜底）**。
+### Phase 0 · Windows 真机环境侦察（已完成 ✅）
+- [x] **0.1 验证 Antigravity Windows 端基础契约**（`conv-cli.mjs list` 秒通，环境变量与配置路径 100% 一致）
+- [x] **0.2 侦察本机 Windows Gemini Desktop App 真实形态**（实机确认 `Gemini v1.27.4` 为 Electron 应用，发 `WM_GETOBJECT` 后 Chromium UIA 树 100% 展开，支持任务模式、侧边栏 `conv_id` URL、模型选择器读取与首次「将任务交给 Gemini」引导确认）
+- [x] **0.3 拍板后端主路线**：落地 **路线 W1 原生 UIA 双模引擎（`W1-Local` + `W1-Bridge`）**，无需降级到浏览器 CDP！
 
-### Phase 1 · 零阻塞先行交付（让 Windows 用户当天先用上 80% 能力）
-- [ ] **1.1 跨平台包装层与 PowerShell 安装器**
-  - 新增 `ag-turbo.cmd` / `ag-turbo.ps1`、`install.ps1`、`doctor.ps1`、`uninstall.ps1`。
-  - 实现与 `install.sh` 对等的标记块无损注入（`<!-- BEGIN ANTIGRAVITY-TURBO -->`）、自动 `.bak` 备份与无痕卸载。
-- [ ] **1.2 跨平台改造 `ga-auto-router` Hook 插件**
-  - 新增 `plugin/ga-auto-router/hook.cmd`，并按系统在 `hooks.json` 适配启动命令（或统一用 `node hook.mjs` 跨平台执行测试）。
-  - 修改 `hook.mjs` 中的进程探测（macOS `pgrep` / Windows `tasklist`）、状态目录（`os.tmpdir()` / `%LOCALAPPDATA%`）与路径盘符大小写归一化比对。
-- [ ] **1.3 在 Windows 上实测通过左侧双语看板（`conv-cli`）+ 增效规则包**
-  - 跑通中文/英文一句话切换、状态图标更新与分组统计。
+### Phase 1 · 跨平台基础套件（已完成 ✅）
+- [x] **1.1 跨平台包装层与 PowerShell 安装器**：新增 `core/platform_utils.py`、`install.ps1`、`doctor.ps1`、`uninstall.ps1`、`ag-turbo.ps1`、`ag-turbo.cmd`、`gemini-app-run.cmd`
+- [x] **1.2 跨平台改造 `ga-auto-router` Hook 插件与 `mcp_server.py` / `run_status.py`**：新增 `hook.cmd`，修复 `fcntl` / `PATH` `:` 分隔符 / `pgrep` / Windows 盘符大小写与根目录匹配 / UTF-8 编码
+- [x] **1.3 在 Windows 上实测通过左侧双语看板（`conv-cli`）+ 增效规则包**
 
-### Phase 2A · 路线 W1：Windows 原生 Gemini App UIA 后端（若 Phase 0.2 确认支持 Task 模式）
-- [ ] **2A.1 抽象 `core/backends/` 平台接口**
-  - 把 `gemini-app-run` 中平台相关逻辑（`fcntl` 文件锁、进程检查、状态目录、helper 调用）拆分为可插拔模块，保持 macOS 零回归。
-- [ ] **2A.2 实现 `gemini-uia-helper`（MIT 原创）**
-  - 实现 5 个最小原语：`dump`（读侧边栏与当前窗口状态）、`dispatch`（向指定槽位投递提示词）、`conv-status`（读运行中/已完成/需确认状态）、`continue-conv`（自动续跑）、`click-confirm`（点击工具运行确认卡）。
-- [ ] **2A.3 预热 4 槽并发池与后台零抢焦点实测**
-  - 在 Windows 11 真机上验证 2 路 `dispatch_async` 真并发、`collect` 自动收菜与 `stats` 战报入账。
+### Phase 2A · 路线 W1：Windows 原生 Gemini App UIA 后端（已完成 ✅）
+- [x] **2A.1 `core/gemini-app-run` 跨平台与桥接改造**：跨平台文件锁（`msvcrt`）、Win32 `pid_alive`、`--prompt-file` 防长文本截断、`uia_bridge` 自动落盘 `result.md`，保持 macOS 零回归
+- [x] **2A.2 实现 `core/uia_helper.cs`（Clean-Room MIT 原创，内置 `csc.exe` 零依赖 1 秒编译）**
+- [x] **2A.3 Windows 真机端到端实测通过**：真实派单到本机官方 `Gemini.exe` 并自动提取纯净回答落盘 `result.md`（退出码 `0`）
 
-### Phase 2B · 路线 W2：Windows 通用 Web 桥接后端（当桌面端未开放本地目录 Task 模式时）
-- [ ] **2B.1 设计洁净 MIT 的本地浏览器会话桥接（CDP）**
-  - 复用用户正常登录的 Chrome/Edge 配置文件，不提取 Cookie/Token、不做反代；专注承接高 Token 的深度调研、代码分析、单测生成与方案起草。
-- [ ] **2B.2 接入统一 `mcp_server.py` 异步接口**
-  - 保持与 `dispatch_async` / `collect` / `stats` 完全一致的返回契约，自动写入 `result.md` 与双核战报账本。
-
-### Phase 3 · 跨平台自动化测试、CI 与一键 AI 安装剧本同步
-- [ ] **3.1 新增 Windows 沙盒往返测试（`tests/run_all.ps1`）**
-  - 覆盖：单元单测 + 沙盒安装/幂等重装/无痕卸载 + 隐私防泄密红线扫描。
-- [ ] **3.2 更新 `INSTALL_BY_AI.md` 与双语 `README`**
-  - 让 AI 一句话自动识别 `macOS` vs `Windows`，自动走对应安装脚本与体检指引。
-- [ ] **3.3 添加 GitHub Actions 双平台 CI（`macos-latest` + `windows-latest`）**
-  - 每次提交自动跑全量测试与防泄密门禁，确保双端长期稳定不退化。
+### Phase 3 · 跨平台自动化测试、CI 与一键 AI 安装剧本同步（已完成 ✅）
+- [x] **3.1 新增 Windows 6 阶段自动化与沙盒往返测试（`tests/run_all.ps1`）**
+- [x] **3.2 新增小白图文教程（`docs/WINDOWS_SETUP.md` + 6 张脱敏标注截图）并更新 `INSTALL_BY_AI.md` 与双语 `README`**
+- [x] **3.3 添加 GitHub Actions 双平台 CI（`.github/workflows/ci.yml`：`macos-latest` + `windows-latest`）**

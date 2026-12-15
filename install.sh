@@ -42,6 +42,7 @@ mkdir -p "$TURBO_HOME"/{core,plugin/ga-auto-router,tools/conv-cli,prompts,skills
 # 1. 复制核心引擎与工具
 cp "$SCRIPT_DIR/core/gemini-app-run" "$TURBO_HOME/core/gemini-app-run"
 cp "$SCRIPT_DIR/core/ax_helper.swift" "$TURBO_HOME/core/ax_helper.swift"
+cp "$SCRIPT_DIR/core/platform_utils.py" "$TURBO_HOME/core/platform_utils.py"
 cp "$SCRIPT_DIR/core/run_status.py" "$TURBO_HOME/core/run_status.py"
 cp "$SCRIPT_DIR/core/mcp_server.py" "$TURBO_HOME/core/mcp_server.py"
 cp "$SCRIPT_DIR/ag-turbo" "$TURBO_HOME/ag-turbo"

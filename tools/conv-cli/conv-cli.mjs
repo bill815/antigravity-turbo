@@ -244,9 +244,14 @@ async function main() {
 
 const isMain = (() => {
   try {
-    return Boolean(process.argv[1]) && import.meta.url === pathToFileURL(fs.realpathSync(process.argv[1])).href;
+    if (!process.argv[1]) return false;
+    const a = import.meta.url;
+    const b = pathToFileURL(fs.realpathSync(process.argv[1])).href;
+    return process.platform === "win32" ? a.toLowerCase() === b.toLowerCase() : a === b;
   } catch {
-    return import.meta.url === pathToFileURL(process.argv[1] || "").href;
+    const a = import.meta.url;
+    const b = pathToFileURL(process.argv[1] || "").href;
+    return process.platform === "win32" ? a.toLowerCase() === b.toLowerCase() : a === b;
   }
 })();
 

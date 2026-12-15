@@ -21,7 +21,6 @@ from __future__ import annotations
 import argparse
 import contextlib
 import datetime
-import fcntl
 import itertools
 import json
 import os
@@ -32,6 +31,7 @@ import signal
 import statistics
 import subprocess
 import sys
+import tempfile
 import time
 
 from pathlib import Path
@@ -40,10 +40,23 @@ SCRIPT_DIR = Path(__file__).resolve().parent
 if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 
+from platform_utils import (
+    IS_WINDOWS,
+    configure_utf8_stdio,
+    default_state_dir,
+    find_windows_gemini_exe,
+    flock_exclusive,
+    flock_unlock,
+    norm_path_key,
+    pid_alive,
+    safe_relpath,
+)
 from run_status import read_json
-HELPER_SRC = SCRIPT_DIR / "ax_helper.swift"
-HELPER_BIN = Path(os.environ.get("GEMINI_APP_RUN_HELPER_BIN", str(SCRIPT_DIR / "gemini-ax-helper")))
-STATE_DIR = Path(os.environ.get("GEMINI_APP_RUN_STATE_DIR", "/tmp/gemini-app-run-state"))
+
+HELPER_SRC = SCRIPT_DIR / ("uia_helper.cs" if IS_WINDOWS else "ax_helper.swift")
+_DEFAULT_HELPER_NAME = "gemini-uia-helper.exe" if IS_WINDOWS else "gemini-ax-helper"
+HELPER_BIN = Path(os.environ.get("GEMINI_APP_RUN_HELPER_BIN", str(SCRIPT_DIR / _DEFAULT_HELPER_NAME)))
+STATE_DIR = default_state_dir()
 TASKS_DIR = STATE_DIR / "tasks"
 LOCK_FILE = STATE_DIR / "dispatch.lock"
 LOCK_QUEUE_DIR = STATE_DIR / "lock_queue"
@@ -56,7 +69,8 @@ POOL_FILE = STATE_DIR / "conv_pool.json"
 def _default_parent_roots() -> list[str]:
     raw = os.environ.get("GEMINI_APP_RUN_PARENT_ROOTS", "").strip()
     if raw:
-        parts = [p.strip() for p in re.split(r"[:,]", raw) if p.strip()]
+        sep_rx = r"[;,]" if IS_WINDOWS else r"[:,]"
+        parts = [p.strip() for p in re.split(sep_rx, raw) if p.strip()]
         if parts:
             return parts
     return [
@@ -247,6 +261,19 @@ def _helper_is_quarantined(binary: Path) -> bool:
         return False
 
 
+def _find_windows_csc() -> tuple[Path | None, Path | None]:
+    fw_dirs = [
+        Path(os.environ.get("WINDIR", r"C:\Windows")) / "Microsoft.NET" / "Framework64" / "v4.0.30319",
+        Path(os.environ.get("WINDIR", r"C:\Windows")) / "Microsoft.NET" / "Framework" / "v4.0.30319",
+    ]
+    for fw in fw_dirs:
+        csc = fw / "csc.exe"
+        wpf = fw / "WPF"
+        if csc.is_file() and (wpf / "UIAutomationClient.dll").is_file():
+            return csc, wpf
+    return None, None
+
+
 def ensure_helper_binary() -> Path:
     if os.environ.get("GEMINI_APP_RUN_HELPER_BIN"):
         return HELPER_BIN
@@ -254,14 +281,55 @@ def ensure_helper_binary() -> Path:
     if not need_build and HELPER_SRC.exists():
         if HELPER_SRC.stat().st_mtime > HELPER_BIN.stat().st_mtime:
             need_build = True
-        elif not _helper_matches_host_arch(HELPER_BIN):
+        elif not IS_WINDOWS and not _helper_matches_host_arch(HELPER_BIN):
             need_build = True
-        elif _helper_is_quarantined(HELPER_BIN) and shutil.which("swiftc"):
+        elif not IS_WINDOWS and _helper_is_quarantined(HELPER_BIN) and shutil.which("swiftc"):
             need_build = True
     if need_build:
         if not HELPER_SRC.exists():
             eprint(f"错误：找不到辅助程序源码 {HELPER_SRC}")
             sys.exit(15)
+        if IS_WINDOWS:
+            csc, wpf = _find_windows_csc()
+            if not csc or not wpf:
+                eprint("错误：未找到 Windows 内置 .NET Framework csc.exe / UIAutomationClient.dll，无法编译 gemini-uia-helper.exe。")
+                sys.exit(15)
+            eprint("正在使用 Windows 内置 .NET 编译器编译 gemini-uia-helper.exe ...")
+            tmp_bin = HELPER_BIN.with_name(f".gemini-uia-helper.tmp.{os.getpid()}.exe")
+            try:
+                res = subprocess.run(
+                    [
+                        str(csc),
+                        "/nologo",
+                        "/optimize+",
+                        "/platform:anycpu",
+                        "/target:exe",
+                        "/utf8output",
+                        f"/r:{wpf / 'UIAutomationClient.dll'}",
+                        f"/r:{wpf / 'UIAutomationTypes.dll'}",
+                        f"/r:{wpf / 'WindowsBase.dll'}",
+                        "/r:System.Windows.Forms.dll",
+                        "/r:System.Web.Extensions.dll",
+                        f"/out:{tmp_bin}",
+                        str(HELPER_SRC),
+                    ],
+                    capture_output=True,
+                    text=True,
+                    encoding="utf-8",
+                    errors="replace",
+                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+                )
+                if res.returncode != 0:
+                    eprint(f"错误：编译 gemini-uia-helper.exe 失败：\n{(res.stderr or res.stdout).strip()}")
+                    sys.exit(15)
+                os.replace(tmp_bin, HELPER_BIN)
+            finally:
+                if tmp_bin.exists():
+                    try:
+                        tmp_bin.unlink()
+                    except OSError:
+                        pass
+            return HELPER_BIN
         swiftc = shutil.which("swiftc")
         if not swiftc:
             eprint(
@@ -586,7 +654,36 @@ def parse_ps_etime_sec(etime_str: str) -> float:
 
 
 def get_gemini_app_pids() -> list[tuple[int, float]]:
-    """返回当前运行的 /Applications/Gemini.app/Contents/MacOS/Gemini 主进程列表 [(pid, uptime_sec)]。"""
+    """返回当前运行的 Gemini Desktop App 主进程列表 [(pid, uptime_sec)]。"""
+    if IS_WINDOWS:
+        try:
+            ps_cmd = (
+                "Get-Process -Name Gemini -ErrorAction SilentlyContinue | "
+                "Where-Object { $_.MainWindowHandle -ne 0 } | "
+                "ForEach-Object { $up = ((Get-Date) - $_.StartTime).TotalSeconds; \"$($_.Id) $([int]$up)\" }"
+            )
+            res = subprocess.run(
+                ["powershell", "-NoProfile", "-Command", ps_cmd],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=5,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            )
+            if res.returncode != 0:
+                return []
+            out_win: list[tuple[int, float]] = []
+            for ln in res.stdout.splitlines():
+                parts = ln.strip().split()
+                if len(parts) >= 2:
+                    try:
+                        out_win.append((int(parts[0]), max(0.0, float(parts[1]))))
+                    except ValueError:
+                        continue
+            return out_win
+        except Exception:
+            return []
     try:
         res = subprocess.run(
             ["ps", "-eo", "pid=,etime=,comm="],
@@ -637,19 +734,36 @@ def has_busy_pool_convs(pool: dict) -> bool:
 
 
 def restart_gemini_app_process(probe_conv_id: str = "") -> tuple[bool, str, float]:
-    """执行 Gemini App 重启：osascript quit -> 等退出 -> open -g -j -a Gemini -> 等主窗口就绪。
+    """执行 Gemini App 重启：退出 -> 等待 -> 拉起 -> 等主窗口就绪。
     返回 (ok, after_timing_str, elapsed_sec)。
     """
     t0 = time.monotonic()
-    try:
-        subprocess.run(
-            ["osascript", "-e", 'tell application "Gemini" to quit'],
-            capture_output=True,
-            text=True,
-            timeout=APP_QUIT_CMD_TIMEOUT_SEC,
-        )
-    except Exception as exc:
-        eprint(f"[gemini-app-run] 警告：osascript quit Gemini 异常：{exc}")
+    if IS_WINDOWS:
+        exe = find_windows_gemini_exe()
+        if not exe:
+            return False, "未找到 Windows Gemini.exe", max(0.0, time.monotonic() - t0)
+        try:
+            subprocess.run(
+                ["taskkill", "/IM", "Gemini.exe"],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=APP_QUIT_CMD_TIMEOUT_SEC,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            )
+        except Exception as exc:
+            eprint(f"[gemini-app-run] 警告：taskkill Gemini.exe 异常：{exc}")
+    else:
+        try:
+            subprocess.run(
+                ["osascript", "-e", 'tell application "Gemini" to quit'],
+                capture_output=True,
+                text=True,
+                timeout=APP_QUIT_CMD_TIMEOUT_SEC,
+            )
+        except Exception as exc:
+            eprint(f"[gemini-app-run] 警告：osascript quit Gemini 异常：{exc}")
 
     quit_deadline = time.monotonic() + APP_QUIT_WAIT_SEC
     while time.monotonic() < quit_deadline:
@@ -659,11 +773,23 @@ def restart_gemini_app_process(probe_conv_id: str = "") -> tuple[bool, str, floa
 
     remaining_pids = get_gemini_app_pids()
     if remaining_pids:
-        for pid, _up in remaining_pids:
+        if IS_WINDOWS:
             try:
-                os.kill(pid, signal.SIGKILL)
-            except OSError:
+                subprocess.run(
+                    ["taskkill", "/F", "/IM", "Gemini.exe"],
+                    capture_output=True,
+                    text=True,
+                    timeout=APP_QUIT_CMD_TIMEOUT_SEC,
+                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+                )
+            except Exception:
                 pass
+        else:
+            for pid, _up in remaining_pids:
+                try:
+                    os.kill(pid, signal.SIGKILL)
+                except OSError:
+                    pass
         kill_deadline = time.monotonic() + APP_KILL_WAIT_SEC
         while time.monotonic() < kill_deadline:
             if not get_gemini_app_pids():
@@ -671,12 +797,22 @@ def restart_gemini_app_process(probe_conv_id: str = "") -> tuple[bool, str, floa
             time.sleep(APP_RESTART_POLL_SEC)
 
     try:
-        subprocess.run(
-            ["open", "-g", "-j", "-a", "/Applications/Gemini.app"],
-            capture_output=True,
-            text=True,
-            timeout=APP_QUIT_CMD_TIMEOUT_SEC,
-        )
+        if IS_WINDOWS:
+            exe = find_windows_gemini_exe()
+            subprocess.Popen(
+                [str(exe)],
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                creationflags=getattr(subprocess, "DETACHED_PROCESS", 0) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0),
+            )
+        else:
+            subprocess.run(
+                ["open", "-g", "-j", "-a", "/Applications/Gemini.app"],
+                capture_output=True,
+                text=True,
+                timeout=APP_QUIT_CMD_TIMEOUT_SEC,
+            )
     except Exception as exc:
         elapsed = max(0.0, time.monotonic() - t0)
         return False, f"启动失败({exc})", elapsed
@@ -946,7 +1082,7 @@ def fair_lock(
                 yield False
                 return
             try:
-                fcntl.flock(lf.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+                flock_exclusive(lf, nonblocking=True)
             except BlockingIOError:
                 yield False
                 return
@@ -957,10 +1093,7 @@ def fair_lock(
             finally:
                 _HELD_LOCK_DEPTH -= 1
                 hold_sec = max(0.0, time.time() - acquired_ts)
-                try:
-                    fcntl.flock(lf.fileno(), fcntl.LOCK_UN)
-                except OSError:
-                    pass
+                flock_unlock(lf)
                 record_lock_hold(action=action, priority=priority, wait_sec=0.0, hold_sec=hold_sec)  # 依据: 非阻塞模式不排队等待，wait_sec 恒为 0
         return
 
@@ -991,7 +1124,7 @@ def fair_lock(
                 is_head = (not live) or (live[0].name == ticket_name) or (ticket_path not in live)
                 if is_head:
                     try:
-                        fcntl.flock(lf.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+                        flock_exclusive(lf, nonblocking=True)
                         acquired = True
                         acquired_ts = time.time()
                         wait_actual = max(0.0, acquired_ts - enqueue_ts)
@@ -1012,10 +1145,7 @@ def fair_lock(
             finally:
                 _HELD_LOCK_DEPTH -= 1
                 hold_sec = max(0.0, time.time() - acquired_ts)
-                try:
-                    fcntl.flock(lf.fileno(), fcntl.LOCK_UN)
-                except OSError:
-                    pass
+                flock_unlock(lf)
                 record_lock_hold(action=action, priority=priority, wait_sec=wait_actual, hold_sec=hold_sec)
     finally:
         try:
@@ -1028,7 +1158,7 @@ def acquire_dispatch_lock(lf, deadline_ts: float) -> bool:
     """带截止时间的非阻塞轮询获取 dispatch.lock，超时返回 False，避免长期卡在 dispatching。"""
     while True:
         try:
-            fcntl.flock(lf.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+            flock_exclusive(lf, nonblocking=True)
             return True
         except BlockingIOError:
             remaining = deadline_ts - time.time()
@@ -1046,9 +1176,28 @@ def run_helper_json(args: list[str], timeout_sec: float | None = None) -> tuple[
     else:
         effective_timeout = get_helper_call_timeout_sec()
     subcmd = args[0] if args else "helper"
+    eff_args = list(args)
+    tmp_prompt_file: str | None = None
+    if IS_WINDOWS and "--prompt" in eff_args:
+        p_idx = eff_args.index("--prompt")
+        if p_idx + 1 < len(eff_args):
+            prompt_text = eff_args[p_idx + 1]
+            with tempfile.NamedTemporaryFile("w", suffix=".txt", prefix="ga-prompt-", delete=False, encoding="utf-8") as tf:
+                tf.write(prompt_text)
+                tmp_prompt_file = tf.name
+            eff_args[p_idx] = "--prompt-file"
+            eff_args[p_idx + 1] = tmp_prompt_file
     t0 = time.monotonic()
     try:
-        res = subprocess.run([str(helper)] + args, capture_output=True, text=True, timeout=effective_timeout)
+        res = subprocess.run(
+            [str(helper)] + eff_args,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=effective_timeout,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0) if IS_WINDOWS else 0,
+        )
     except subprocess.TimeoutExpired:
         elapsed = max(0.0, time.monotonic() - t0)
         record_helper_metric(subcmd=subcmd, duration_sec=elapsed, ok=False, timeout=True, code=13)
@@ -1056,8 +1205,14 @@ def run_helper_json(args: list[str], timeout_sec: float | None = None) -> tuple[
             "ok": False,
             "code": 13,
             "timeout": True,
-            "error": f"gemini-ax-helper {subcmd} 超时（超过 {effective_timeout:.1f}s）",
+            "error": f"{helper.name} {subcmd} 超时（超过 {effective_timeout:.1f}s）",
         }
+    finally:
+        if tmp_prompt_file:
+            try:
+                os.unlink(tmp_prompt_file)
+            except OSError:
+                pass
     elapsed = max(0.0, time.monotonic() - t0)
     raw = res.stdout.strip()
     data = {}
@@ -1074,7 +1229,7 @@ def run_helper_json(args: list[str], timeout_sec: float | None = None) -> tuple[
         data = {
             "ok": res.returncode == 0,
             "code": res.returncode,
-            "error": res.stderr.strip() or raw or f"gemini-ax-helper 异常退出（退出码 {res.returncode}）",
+            "error": res.stderr.strip() or raw or f"{helper.name} 异常退出（退出码 {res.returncode}）",
         }
     record_helper_metric(
         subcmd=subcmd,
@@ -1103,6 +1258,30 @@ def create_task_dir(project_dir: Path) -> tuple[str, Path]:
             idx += 1
 
 
+def _rel_or_abs(proj_canon: str, mount_canon: str) -> str:
+    if norm_path_key(mount_canon) == norm_path_key(proj_canon):
+        return ""
+    rel = safe_relpath(proj_canon, mount_canon)
+    if not rel or rel == "." or rel.startswith(".."):
+        return ""
+    return rel.replace("\\", "/")
+
+
+def build_bridge_prompt(project_dir: Path, brief_path: Path, task_id: str, *, is_followup: bool = False) -> str:
+    """Windows UIA 桥接模式（尚无官方本地目录挂载时）：将任务书正文直接内嵌发给本机 Gemini App，
+    生成完成后由宿主侧自动将回答落盘至 result.md。"""
+    try:
+        brief_body = brief_path.read_text(encoding="utf-8", errors="replace").strip()
+    except OSError:
+        brief_body = ""
+    header = "【追问】沿用本对话上下文，" if is_followup else "【独立新任务：请忽略本对话此前历史消息】"
+    return (
+        f"{header}目标项目目录：{project_dir}（任务号 {task_id}）。\n"
+        f"请直接在本条回复中输出完整结果（无需操作本地文件，结果最后一行请单独写 DONE）：\n\n"
+        f"{brief_body}"
+    )
+
+
 def build_prompt(project_dir: Path, mount_dir: str, task_id: str) -> str:
     """根据实际挂载根目录生成给 Gemini 的开场词。
 
@@ -1112,14 +1291,14 @@ def build_prompt(project_dir: Path, mount_dir: str, task_id: str) -> str:
     """
     proj_canon = os.path.realpath(str(project_dir))
     mount_canon = os.path.realpath(mount_dir) if mount_dir else proj_canon
-    if mount_canon == proj_canon:
+    rel_dir = _rel_or_abs(proj_canon, mount_canon)
+    if not rel_dir:
         return (
             f"读 .gemini-task/{task_id}/brief.md 照做（工作目录 {proj_canon}），"
             f"分批写同目录 result.md，每做完一项追加，全部做完最后一行写 DONE；"
             f"回合要结束前先写当前进度（未全部完成不要写 DONE）。"
             f"（独立新任务：忽略本对话此前所有历史消息，仅按本次 brief.md 执行）"
         )
-    rel_dir = os.path.relpath(proj_canon, mount_canon)
     rel_task = f"{rel_dir}/.gemini-task/{task_id}"
     return (
         f"项目工作目录是 {rel_dir}（绝对路径 {proj_canon}），仅在该目录内读写。"
@@ -1133,12 +1312,12 @@ def build_continue_prompt(project_dir: Path, mount_dir: str, task_id: str) -> st
     """生成同会话续跑提示词。"""
     proj_canon = os.path.realpath(str(project_dir))
     mount_canon = os.path.realpath(mount_dir) if mount_dir else proj_canon
-    if mount_canon == proj_canon:
+    rel_dir = _rel_or_abs(proj_canon, mount_canon)
+    if not rel_dir:
         return (
             f"继续按 .gemini-task/{task_id}/brief.md 做完剩下的项，"
             f"接着往 result.md 追加，全部做完最后一行写 DONE。"
         )
-    rel_dir = os.path.relpath(proj_canon, mount_canon)
     rel_task = f"{rel_dir}/.gemini-task/{task_id}"
     return (
         f"继续按 {rel_task}/brief.md 做完剩下的项，"
@@ -1150,13 +1329,13 @@ def build_followup_prompt(project_dir: Path, mount_dir: str, task_id: str) -> st
     """生成同一对话追问的提示词（保留本对话上下文，结果写入新任务目录的 result.md）。"""
     proj_canon = os.path.realpath(str(project_dir))
     mount_canon = os.path.realpath(mount_dir) if mount_dir else proj_canon
-    if mount_canon == proj_canon:
+    rel_dir = _rel_or_abs(proj_canon, mount_canon)
+    if not rel_dir:
         return (
             f"【追问】沿用本对话上下文，读 .gemini-task/{task_id}/brief.md 照做（工作目录 {proj_canon}），"
             f"把本次追问的结果分批写进新的 .gemini-task/{task_id}/result.md，"
             f"全部做完最后一行单独写 DONE；回合要结束前先写当前进度（未全部完成不要写 DONE）。"
         )
-    rel_dir = os.path.relpath(proj_canon, mount_canon)
     rel_task = f"{rel_dir}/.gemini-task/{task_id}"
     return (
         f"【追问】沿用本对话上下文，项目工作目录是 {rel_dir}（绝对路径 {proj_canon}），仅在该目录内读写。"
@@ -1169,11 +1348,12 @@ def build_steer_prompt(project_dir: Path, mount_dir: str, task_id: str, steer_ms
     """生成中途打断改派的提示词。"""
     proj_canon = os.path.realpath(str(project_dir))
     mount_canon = os.path.realpath(mount_dir) if mount_dir else proj_canon
-    result_abs = f"{proj_canon}/.gemini-task/{task_id}/result.md"
-    if mount_canon == proj_canon:
+    result_abs = str(project_dir / ".gemini-task" / task_id / "result.md")
+    rel_dir = _rel_or_abs(proj_canon, mount_canon)
+    if not rel_dir:
         rel_result = f".gemini-task/{task_id}/result.md"
     else:
-        rel_result = f"{os.path.relpath(proj_canon, mount_canon)}/.gemini-task/{task_id}/result.md"
+        rel_result = f"{rel_dir}/.gemini-task/{task_id}/result.md"
     return (
         f"停下手上的,改做:\n{steer_msg}\n\n"
         f"请按新指令继续执行，把最终结果写进 {rel_result}（绝对路径 {result_abs}），全部做完最后一行单独写 DONE。"
@@ -1286,7 +1466,7 @@ def check_result_quality(result_path: Path, brief_path: Path, project_dir: Path)
             file_candidates = re.findall(r"`([A-Za-z0-9_./-]+\.(?:txt|diff|json|csv|md|py|sh|swift|yaml|yml|toml))`", criteria)
             checked_files: set[str] = set()
             for rel in file_candidates:
-                if rel in checked_files or rel.startswith("/") or ".." in rel or "*" in rel:
+                if rel in checked_files or rel.startswith("/") or re.match(r"^[A-Za-z]:[\\/]", rel) or ".." in rel or "*" in rel:
                     continue
                 base_name = os.path.basename(rel)
                 if base_name in ("brief.md", "result.md"):
@@ -1322,7 +1502,8 @@ def build_quality_followup_prompt(project_dir: Path, mount_dir: str, task_id: st
     """生成交回自检不合格时的同会话追问词。"""
     proj_canon = os.path.realpath(str(project_dir))
     mount_canon = os.path.realpath(mount_dir) if mount_dir else proj_canon
-    rel_result = f".gemini-task/{task_id}/result.md" if mount_canon == proj_canon else f"{os.path.relpath(proj_canon, mount_canon)}/.gemini-task/{task_id}/result.md"
+    rel_dir = _rel_or_abs(proj_canon, mount_canon)
+    rel_result = f".gemini-task/{task_id}/result.md" if not rel_dir else f"{rel_dir}/.gemini-task/{task_id}/result.md"
     bullet_issues = "；".join(issues)
     return (
         f"【交回自检未过·第 {round_idx}/{MAX_QUALITY_FOLLOWUPS} 轮追问】"
@@ -1441,7 +1622,7 @@ def prune_idle_pool_entries(pool: dict, max_idle_per_mount: int | None = None) -
         except (ValueError, TypeError):
             pass
         mount_raw = entry.get("mount_dir") or ""
-        mount_key = os.path.realpath(mount_raw) if mount_raw else ""
+        mount_key = norm_path_key(mount_raw) if mount_raw else ""
         last_done = entry.get("last_done")
         last_outcome = str(entry.get("last_outcome") or "")
         healthy = (last_done is not False) and (last_outcome in ("", "done"))
@@ -1516,7 +1697,7 @@ def pool_candidates_for_mount(pool: dict, mount_dir: str) -> tuple[list[str], li
     - preferred: 属于 mount_dir、空闲、未在原主人保留期内且上一件已写 DONE 的会话，按历史轮数升序、最近使用时间升序排列。
     - excluded: 正被活跃进程占用、仍在原主人保留期内(reserved_until > now)、上一件未写 DONE/处于 needs_attention、或登记为其他 mount_dir 的会话。
     """
-    mount_canon = os.path.realpath(mount_dir) if mount_dir else ""
+    mount_canon = norm_path_key(mount_dir) if mount_dir else ""
     unfinished_convs = _latest_task_unfinished_conv_ids()
     now = time.time()
     preferred = []
@@ -1525,7 +1706,7 @@ def pool_candidates_for_mount(pool: dict, mount_dir: str) -> tuple[list[str], li
     for cid, entry in convs.items():
         if not isinstance(entry, dict):
             continue
-        emount = os.path.realpath(entry.get("mount_dir", "")) if entry.get("mount_dir") else ""
+        emount = norm_path_key(entry.get("mount_dir", "")) if entry.get("mount_dir") else ""
         status = entry.get("status", "idle")
         bpid = int(entry.get("busy_pid") or 0)
         if status == "busy" and pid_alive(bpid):
@@ -1684,18 +1865,6 @@ def dispatch_new_conversation_locked(
     return code, resp, new_cid
 
 
-def pid_alive(pid: int) -> bool:
-    if pid <= 0:
-        return False
-    try:
-        os.kill(pid, 0)
-        return True
-    except ProcessLookupError:
-        return False
-    except PermissionError:
-        return True
-
-
 def fmt_duration(sec: float) -> str:
     sec = max(0, int(sec))
     m, s = divmod(sec, 60)
@@ -1827,7 +1996,7 @@ def _flock_with_wait(lf, wait_sec: float) -> bool:
     deadline = time.time() + wait_sec
     while True:
         try:
-            fcntl.flock(lf.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+            flock_exclusive(lf, nonblocking=True)
             return True
         except BlockingIOError:
             if time.time() >= deadline:
@@ -2074,8 +2243,8 @@ def cmd_pool_free(args) -> int:
     target = Path(args.dir).expanduser().resolve()
     res_code, res_mount = run_helper_json(["resolve-mount", "--dir", str(target)])
     mount_mode = res_mount.get("folder_mode", "unconnected") if res_code == 0 and res_mount.get("ok") else "unconnected"
-    mount_dir = res_mount.get("mount_dir", "") if mount_mode in ("exact", "parent") else ""
-    mount_canon = os.path.realpath(mount_dir) if mount_dir else ""
+    mount_dir = res_mount.get("mount_dir", "") if mount_mode in ("exact", "parent", "bridge") else ""
+    mount_canon = norm_path_key(mount_dir) if mount_dir else ""
 
     if not mount_canon:
         payload = {
@@ -2101,7 +2270,7 @@ def cmd_pool_free(args) -> int:
     for entry in convs.values():
         if not isinstance(entry, dict):
             continue
-        emount = os.path.realpath(entry.get("mount_dir", "")) if entry.get("mount_dir") else ""
+        emount = norm_path_key(entry.get("mount_dir", "")) if entry.get("mount_dir") else ""
         if emount != mount_canon:
             continue
         bpid = int(entry.get("busy_pid") or 0)
@@ -2259,7 +2428,7 @@ def cmd_run(args) -> int:
         timeout_sec=min(get_helper_call_timeout_sec(), dispatch_timeout_sec),
     )
     mount_mode = res_mount.get("folder_mode", "unconnected") if res_code == 0 and res_mount.get("ok") else "unconnected"
-    mount_dir = res_mount.get("mount_dir", "") if mount_mode in ("exact", "parent") else ""
+    mount_dir = res_mount.get("mount_dir", "") if mount_mode in ("exact", "parent", "bridge") else ""
 
     try:
         task_id, task_dir = create_task_dir(project_dir)
@@ -2271,7 +2440,10 @@ def cmd_run(args) -> int:
         return 2
 
     target_conv_id = (getattr(args, "conv_id", None) or "").strip()
-    prompt = build_followup_prompt(project_dir, mount_dir, task_id) if target_conv_id else build_prompt(project_dir, mount_dir, task_id)
+    if mount_mode == "bridge":
+        prompt = build_bridge_prompt(project_dir, brief_dst, task_id, is_followup=bool(target_conv_id))
+    else:
+        prompt = build_followup_prompt(project_dir, mount_dir, task_id) if target_conv_id else build_prompt(project_dir, mount_dir, task_id)
     requested_model_tier = detect_brief_model_tier(brief_dst)
     model_probe = probe_model_tier() if (requested_model_tier == "strongest" or os.environ.get("GEMINI_APP_PROBE_MODEL") == "1") else {"model_readable": False, "model_tier": "", "message": "default_tier_no_probe"}
     if requested_model_tier == "strongest" and not model_probe.get("model_readable"):
@@ -2744,8 +2916,55 @@ def cmd_run(args) -> int:
     last_progress_file_activity = last_checked_file_activity
     lease_last_done = False
     lease_last_outcome = "unfinished"
+    bridge_awaiting_response = (mount_mode == "bridge")
+    bridge_baseline_text = str(resp.get("prev_response_text") or "").strip()
+    bridge_last_poll_ts = 0.0
+    bridge_seen_in_progress = False
+    bridge_prev_text = ""
+    bridge_stable_hits = 0
+    bridge_dispatched_ts = time.time()
     try:
         while True:
+            # Windows UIA 桥接模式：Gemini App 未挂载本地目录时，待其回答生成完毕后由宿主侧落盘 result.md
+            if mount_mode == "bridge" and bridge_awaiting_response and active_conv_id:
+                now_b = time.time()
+                if now_b - bridge_dispatched_ts >= 3.0 and now_b - bridge_last_poll_ts >= 4.0:
+                    bridge_last_poll_ts = now_b
+                    with fair_lock("bridge-read-response", LOCK_PRIORITY_HIGH, wait_sec=get_status_lock_wait_sec()) as b_locked:
+                        if b_locked:
+                            b_code, b_data = run_helper_json(["read-response", "--conv-id", active_conv_id], timeout_sec=15.0)
+                        else:
+                            b_code, b_data = 13, {}
+                    if b_code == 0 and b_data.get("ok") and b_data.get("conv_found"):
+                        if b_data.get("in_progress"):
+                            bridge_seen_in_progress = True
+                            bridge_stable_hits = 0
+                            touch_alive_file(task_dir)
+                        else:
+                            resp_txt = str(b_data.get("response_text") or "").strip()
+                            # 严格排除上一轮旧回答基线，防止复用槽位/追问串台
+                            if resp_txt and (not bridge_baseline_text or resp_txt != bridge_baseline_text):
+                                if resp_txt == bridge_prev_text:
+                                    bridge_stable_hits += 1
+                                else:
+                                    bridge_prev_text = resp_txt
+                                    bridge_stable_hits = 1
+                                ready_to_flush = (
+                                    bridge_seen_in_progress
+                                    or resp_txt.rstrip().endswith("DONE")
+                                    or (bridge_stable_hits >= 2 and (now_b - bridge_dispatched_ts) >= 7.0)
+                                )
+                                if ready_to_flush:
+                                    out_txt = resp_txt
+                                    last_line = [ln.strip() for ln in out_txt.splitlines() if ln.strip()][-1]
+                                    if last_line.strip("`*_ \t\r") != "DONE":
+                                        out_txt = out_txt.rstrip() + "\n\nDONE\n"
+                                    else:
+                                        out_txt = out_txt.rstrip() + "\n"
+                                    tmp_res = result_path.with_name(f".result.{os.getpid()}.tmp")
+                                    tmp_res.write_text(out_txt, encoding="utf-8")
+                                    os.replace(tmp_res, result_path)
+                                    bridge_awaiting_response = False
             if result_path.is_file():
                 try:
                     cur_sz = result_path.stat().st_size
@@ -2768,12 +2987,27 @@ def cmd_run(args) -> int:
                             if quality_followup_count < MAX_QUALITY_FOLLOWUPS and active_conv_id:
                                 quality_followup_count += 1
                                 strip_trailing_done(result_path)
-                                q_prompt = build_quality_followup_prompt(project_dir, actual_mount, task_id, q_issues, quality_followup_count)
+                                if mount_mode == "bridge":
+                                    q_prompt = (
+                                        f"【交回自检未过·第 {quality_followup_count}/{MAX_QUALITY_FOLLOWUPS} 轮追问】"
+                                        f"请修复以下缺失项：{'；'.join(q_issues)}。"
+                                        f"请直接在本条回复中输出补全后的完整结果（首行「状态: ok|partial|blocked」，含「结果 / 改动 / 验证 / 没做完 / 要我接手」五段），"
+                                        f"最后一行单独写 DONE。"
+                                    )
+                                else:
+                                    q_prompt = build_quality_followup_prompt(project_dir, actual_mount, task_id, q_issues, quality_followup_count)
                                 q_code, q_data = continue_conv_locked(active_conv_id, actual_mount, q_prompt)
                                 state["quality_followups"] = quality_followup_count
                                 state["quality_issues"] = q_issues
                                 state["app_checked_at"] = datetime.datetime.now().isoformat(timespec="seconds")
                                 if q_code == 0 and q_data.get("ok") and q_data.get("continued"):
+                                    if mount_mode == "bridge":
+                                        bridge_baseline_text = str(q_data.get("prev_response_text") or bridge_prev_text).strip()
+                                        bridge_awaiting_response = True
+                                        bridge_seen_in_progress = False
+                                        bridge_prev_text = ""
+                                        bridge_stable_hits = 0
+                                        bridge_dispatched_ts = time.time()
                                     touch_alive_file(task_dir)
                                     state["app_state"] = "working"
                                     save_state(state_file, state)
@@ -3026,7 +3260,11 @@ def cmd_run(args) -> int:
                         if no_progress_continue_count < MAX_CONTINUE_COUNT and continue_count < max_total_continue_count:
                             state["app_state"] = "stopped_retrying"
                             save_state(state_file, state)
-                            cont_prompt = build_continue_prompt(project_dir, actual_mount, task_id)
+                            cont_prompt = (
+                                "请继续完成剩余内容，直接在本条回复中输出完整结果，最后一行单独写 DONE。"
+                                if mount_mode == "bridge"
+                                else build_continue_prompt(project_dir, actual_mount, task_id)
+                            )
                             c_code, c_data = continue_conv_locked(active_conv_id, actual_mount, cont_prompt)
                             if c_data.get("backup_skipped"):
                                 state["backup_skipped"] = True
@@ -3046,6 +3284,13 @@ def cmd_run(args) -> int:
                                 state["app_checked_at"] = datetime.datetime.now().isoformat(timespec="seconds")
                                 save_state(state_file, state)
                             elif c_code == 0 and c_data.get("ok") and c_data.get("continued"):
+                                if mount_mode == "bridge":
+                                    bridge_baseline_text = str(c_data.get("prev_response_text") or bridge_prev_text).strip()
+                                    bridge_awaiting_response = True
+                                    bridge_seen_in_progress = False
+                                    bridge_prev_text = ""
+                                    bridge_stable_hits = 0
+                                    bridge_dispatched_ts = time.time()
                                 continue_send_fail_count = 0
                                 continue_count += 1
                                 no_progress_continue_count += 1
@@ -3289,4 +3534,5 @@ def main() -> int:
 
 
 if __name__ == "__main__":
+    configure_utf8_stdio()
     sys.exit(main())

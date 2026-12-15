@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import assert from "node:assert/strict";
-import { decideRoute } from "./hook.mjs";
+import { decideRoute, matchMountedDir } from "./hook.mjs";
 
 const MOCK_POOL = { exists: true, total: 4, idle: 4, busy: 0, mounts: ["/Users/demo/workspace"] };
 const CWD = "/Users/demo/workspace/my-app";
@@ -78,5 +78,12 @@ assert.equal(
   }).route,
   "A",
 );
+
+// 7. Cross-platform Windows drive-letter case & root matching
+assert.equal(matchMountedDir("e:\\code\\my-app", ["E:\\Code"]), "E:\\Code");
+assert.equal(matchMountedDir("E:\\Code", ["e:\\code\\"]), "e:\\code\\");
+assert.equal(matchMountedDir("E:\\Code\\sub\\proj", ["E:\\"]), "E:\\");
+assert.equal(matchMountedDir("D:\\Other\\proj", ["E:\\Code"]), "");
+assert.equal(matchMountedDir("E:\\Any\\Proj", ["*"]), "*");
 
 console.log("ALL PORTABLE GA-AUTO-ROUTER TESTS PASSED!");

@@ -5,5 +5,6 @@ __pycache__/
 *.tmp
 node_modules/
 core/gemini-ax-helper
+core/gemini-uia-helper.exe
 .gemini-task/
 *.log

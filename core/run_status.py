@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import datetime
-import fcntl
 import json
 import os
 import re
@@ -10,6 +9,8 @@ import subprocess
 import sys
 import time
 from pathlib import Path
+
+from platform_utils import default_state_dir, flock_exclusive, flock_unlock, pid_alive
 
 
 STOP_MESSAGE = 'Gemini App 出问题,已停工;修好后再重派'
@@ -24,7 +25,7 @@ NEGATED = re.compile(r'(?:⛔|禁止|禁|不许|不要|不能|别|勿)[^。；�
 
 def read_text(path):
     try:
-        return path.read_text(errors='replace')
+        return path.read_text(encoding='utf-8', errors='replace')
     except OSError:
         return ''
 
@@ -39,7 +40,7 @@ def read_json(path):
 
 def write_json(path, value):
     tmp = path.with_name(f'{path.name}.{os.getpid()}.tmp')
-    tmp.write_text(json.dumps(value, ensure_ascii=False) + '\n')
+    tmp.write_text(json.dumps(value, ensure_ascii=False) + '\n', encoding='utf-8')
     tmp.replace(path)
 
 
@@ -55,7 +56,8 @@ def queue_position(queued_at, pid, slots, waiting):
             other = int(file.parent.name)
             record = read_json(file)
             if record.get('engine') == 'gemini-app' and (waiting.parent / 'codex-wait' / str(other)).is_file():
-                os.kill(other, 0)
+                if not pid_alive(other):
+                    continue
                 if (record['queued_at'], other) < (queued_at, pid):
                     ahead.add(other)
         except (OSError, ValueError, KeyError):
@@ -63,7 +65,8 @@ def queue_position(queued_at, pid, slots, waiting):
     for slot in slots.glob('*/'):
         try:
             other = int(read_text(slot / 'pid'))
-            os.kill(other, 0)
+            if not pid_alive(other):
+                continue
             path = read_text(slot / 'run').strip()
             if not path:
                 continue
@@ -145,26 +148,28 @@ def writes_summary(brief, result, events):
 
 def register_outcome(run, failure, route, directory):
     """Keep a locked pool streak across concurrent runs."""
-    home = Path.home()
-    state = Path(os.environ.get('GEMINI_APP_RUN_STATE_DIR', str(home / '.local/share/gemini-app-kit/state')))
+    state = default_state_dir()
     state.mkdir(parents=True, exist_ok=True)
     ledger = state / 'gemini-app-health.json'
     pause = state / PAUSE_FILE
-    with (state / 'gemini-app-health.lock').open('a') as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
-        records = read_json(ledger)
-        recent = records.get('recent', [])
-        # 删除停工开关表示一次修复；旧连败不计入修复后的新一轮。
-        if records.get('paused') and not pause.exists():
-            recent = []
-            records['paused'] = False
-        if failure not in {'repo-unmounted', 'paused', 'lost', 'continue-exhausted', 'needs-attention'} and not any(item[0] == str(run) for item in recent):
-            recent = (recent + [[str(run), failure]])[-FAILURE_STREAK:]
-        records['recent'] = recent
-        if failure and len(recent) == FAILURE_STREAK and all(item[1] == failure for item in recent):
-            if not pause.exists():
-                write_json(pause, {'reason': failure, 'at': datetime.datetime.now().astimezone().isoformat()})
-            records['paused'] = True
-        if failure and failure != 'paused':
-            print(f'Gemini App 异常记录 · {run} · 类型 {failure} · 目录 {directory}', file=sys.stderr)
-        write_json(ledger, records)
+    with (state / 'gemini-app-health.lock').open('a+', encoding='utf-8') as lock:
+        flock_exclusive(lock)
+        try:
+            records = read_json(ledger)
+            recent = records.get('recent', [])
+            # 删除停工开关表示一次修复；旧连败不计入修复后的新一轮。
+            if records.get('paused') and not pause.exists():
+                recent = []
+                records['paused'] = False
+            if failure not in {'repo-unmounted', 'paused', 'lost', 'continue-exhausted', 'needs-attention'} and not any(item[0] == str(run) for item in recent):
+                recent = (recent + [[str(run), failure]])[-FAILURE_STREAK:]
+            records['recent'] = recent
+            if failure and len(recent) == FAILURE_STREAK and all(item[1] == failure for item in recent):
+                if not pause.exists():
+                    write_json(pause, {'reason': failure, 'at': datetime.datetime.now().astimezone().isoformat()})
+                records['paused'] = True
+            if failure and failure != 'paused':
+                print(f'Gemini App 异常记录 · {run} · 类型 {failure} · 目录 {directory}', file=sys.stderr)
+            write_json(ledger, records)
+        finally:
+            flock_unlock(lock)

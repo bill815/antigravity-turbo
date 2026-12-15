@@ -1,0 +1,32 @@
+name: Cross-Platform CI (macOS + Windows)
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  test-macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - name: Run full macOS test & privacy suite
+        run: bash tests/run_all.sh
+
+  test-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Run full Windows test, UIA helper compile & privacy suite
+        shell: pwsh
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File tests/run_all.ps1

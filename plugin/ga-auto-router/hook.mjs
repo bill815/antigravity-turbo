@@ -11,7 +11,11 @@ import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 
-const STATE_DIR = process.env.GEMINI_APP_RUN_STATE_DIR || "/tmp/gemini-app-run-state";
+const DEFAULT_STATE_DIR =
+  process.platform === "win32"
+    ? path.join(process.env.LOCALAPPDATA || os.tmpdir(), "antigravity-turbo", "state")
+    : "/tmp/gemini-app-run-state";
+const STATE_DIR = process.env.GEMINI_APP_RUN_STATE_DIR || DEFAULT_STATE_DIR;
 const POOL_FILE = path.join(STATE_DIR, "conv_pool.json");
 const CONFIG_FILE =
   process.env.GA_ROUTER_CONFIG_FILE ||
@@ -117,12 +121,49 @@ function safeRealpath(p) {
   }
 }
 
+function normalizeComparePath(p, win32 = process.platform === "win32") {
+  let s = String(p || "").trim();
+  if (!s) return "";
+  if (win32) {
+    s = s.replace(/\//g, "\\");
+    // Collapse duplicate backslashes except UNC prefix
+    if (s.startsWith("\\\\")) {
+      s = "\\\\" + s.slice(2).replace(/\\+/g, "\\");
+    } else {
+      s = s.replace(/\\+/g, "\\");
+    }
+    if (s.length > 3 && s.endsWith("\\")) {
+      s = s.replace(/\\+$/, "");
+    }
+    return s.toLowerCase();
+  }
+  s = s.replace(/\/+/g, "/");
+  if (s.length > 1 && s.endsWith("/")) {
+    s = s.replace(/\/+$/, "");
+  }
+  return s;
+}
+
 export function matchMountedDir(targetDir, mounts) {
   if (!targetDir || !Array.isArray(mounts) || mounts.length === 0) return "";
-  const canonTarget = safeRealpath(targetDir);
+  const isWinStyle =
+    process.platform === "win32" ||
+    /^[a-zA-Z]:[\\/]/.test(String(targetDir)) ||
+    mounts.some((m) => /^[a-zA-Z]:[\\/]/.test(String(m)));
+  const canonTarget = normalizeComparePath(
+    isWinStyle && process.platform !== "win32" ? targetDir : safeRealpath(targetDir),
+    isWinStyle,
+  );
+  const sep = isWinStyle ? "\\" : "/";
   for (const m of mounts) {
-    const canonMount = safeRealpath(m);
-    if (canonTarget === canonMount || canonTarget.startsWith(canonMount + path.sep)) {
+    if (String(m).trim() === "*") return "*";
+    const canonMount = normalizeComparePath(
+      isWinStyle && process.platform !== "win32" ? m : safeRealpath(m),
+      isWinStyle,
+    );
+    if (!canonMount) continue;
+    const prefix = canonMount.endsWith(sep) ? canonMount : canonMount + sep;
+    if (canonTarget === canonMount || canonTarget.startsWith(prefix)) {
       return m;
     }
   }
@@ -131,6 +172,14 @@ export function matchMountedDir(targetDir, mounts) {
 
 export function isGeminiAppRunning() {
   try {
+    if (process.platform === "win32") {
+      const out = execFileSync(
+        "tasklist",
+        ["/FI", "IMAGENAME eq Gemini.exe", "/FO", "CSV", "/NH"],
+        { encoding: "utf8", timeout: 1500, windowsHide: true },
+      );
+      return out.toLowerCase().includes("gemini.exe");
+    }
     execFileSync("pgrep", ["-x", "Gemini"], { stdio: "ignore", timeout: 1000 });
     return true;
   } catch {
@@ -388,9 +437,14 @@ function main() {
 
 const isMain = (() => {
   try {
-    return Boolean(process.argv[1]) && import.meta.url === pathToFileURL(fs.realpathSync(process.argv[1])).href;
+    if (!process.argv[1]) return false;
+    const a = import.meta.url;
+    const b = pathToFileURL(fs.realpathSync(process.argv[1])).href;
+    return process.platform === "win32" ? a.toLowerCase() === b.toLowerCase() : a === b;
   } catch {
-    return import.meta.url === pathToFileURL(process.argv[1] || "").href;
+    const a = import.meta.url;
+    const b = pathToFileURL(process.argv[1] || "").href;
+    return process.platform === "win32" ? a.toLowerCase() === b.toLowerCase() : a === b;
   }
 })();
 

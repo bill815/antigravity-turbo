@@ -2,7 +2,7 @@
 
 # ⚡ Antigravity Turbo
 
-[![Platform: macOS 15+ Apple Silicon](https://img.shields.io/badge/macOS-15%2B%20(Apple%20Silicon)-000000?logo=apple&logoColor=white)](#requirements)
+[![Platform: macOS 15+ & Windows 10/11](https://img.shields.io/badge/Platform-macOS%2015%2B%20%7C%20Windows%2010%2F11-000000?logo=apple&logoColor=white)](#requirements)
 [![Zero Proxy](https://img.shields.io/badge/Security-Zero%20Proxy%20%7C%20Official%20App-10B981)](#security--compliance-why-this-is-not-a-reverse-proxy)
 [![Dual-Core Async](https://img.shields.io/badge/Engine-Zero--Slash%20Router%20%2B%204--Slot%20Async-3B82F6)](#whats-new-vs-upstream-geminidock)
 [![Bilingual Sidebar](https://img.shields.io/badge/Sidebar-Auto%20ZH%2FEN%20Task%20Kanban-8B5CF6)](#bilingual-sidebar-task-kanban)
@@ -19,11 +19,13 @@
 
 ## 🤖 Fastest Setup: Paste One Sentence into Antigravity
 
-Skip reading long manuals. Copy and send this single prompt to **Antigravity** — it will clone, compile, configure MCP & plugins, run diagnostics, and only walk you through the 1–2 macOS toggles that require a human click:
+Skip reading long manuals. Copy and send this single prompt to **Antigravity** (works on both macOS and Windows) — it will clone, compile, configure MCP & plugins, run diagnostics, and only walk you through the toggles that require a human click:
 
 ```text
-Please read INSTALL_BY_AI.md from https://github.com/keepliu28/antigravity-turbo, clone and install Antigravity Turbo with `--lang en`, run the doctor check, automate everything possible, and only guide me step-by-step for the macOS Accessibility or Gemini App folder settings that require manual clicks. Then warm up a 4-slot pool and verify everything is ready.
+Please read INSTALL_BY_AI.md from https://github.com/keepliu28/antigravity-turbo, detect my OS (macOS or Windows), clone and install Antigravity Turbo with `--lang en`, run the doctor check, automate everything possible, and only guide me step-by-step for the OS or Gemini App settings that require manual clicks. Then warm up the background pool and verify everything is ready.
 ```
+
+> **🪟 Windows Beginner Visual Guide**: Check **[docs/WINDOWS_SETUP.md](docs/WINDOWS_SETUP.md)** for a step-by-step illustrated Windows walkthrough with annotated screenshots.
 
 ---
 
@@ -59,7 +61,7 @@ flowchart LR
 ## Security & Compliance (Why This Is Not a Reverse Proxy)
 
 - **Zero reverse proxy, zero traffic interception, zero cookie/token extraction.**
-- Runs 100% locally against the official macOS `/Applications/Gemini.app` via Apple's native Accessibility API (`AXUIElement`).
+- Runs 100% locally against the official Gemini Desktop App (macOS `/Applications/Gemini.app` via `AXUIElement`, or Windows `Gemini.exe` via native Windows `UIAutomation`).
 - Fully respects official subscription quotas and rate limits (usage appears normally in Gemini App → Settings → Usage Limits).
 - **Responsible use**: Use strictly within your personal legitimate subscription limits; do not multi-account farm or bypass official quotas.
 
@@ -77,21 +79,31 @@ Every turn automatically updates Antigravity's left sidebar with a status icon a
 ## Manual Installation
 
 ### Requirements
-- **Currently Verified**: **Apple Silicon Mac** (M1–M4+ `arm64`) & **macOS 15 (Sequoia)+**
-- **🪟 Windows Roadmap**: Upstream GeminiDock is macOS-only. Over 80% of Antigravity Turbo (bilingual sidebar kanban, auto-router hook, productivity rules) is already near-portable, and we have a full dual-backend plan (Windows UI Automation + fallback bridge) ready for Windows hardware testing — see **[docs/WINDOWS_ROADMAP.md](docs/WINDOWS_ROADMAP.md)**.
-- Official `/Applications/Gemini.app` signed in with **Task mode** enabled
-- macOS Python 3.9+ (zero pip dependencies), Node.js 18+, Xcode Command Line Tools (`xcode-select --install`)
+- **Verified Platforms**:
+  - **macOS**: Apple Silicon Mac (M1–M4+ `arm64`) & macOS 15 (Sequoia)+ + Xcode Command Line Tools (`xcode-select --install`)
+  - **Windows**: Windows 10/11 (x64 / ARM64) with official Windows Gemini Desktop App — uses a clean-room MIT native C# UI Automation helper (`core/uia_helper.cs`, compiled in 1s with built-in `.NET Framework csc.exe`, zero SDK deps) supporting both native Connected Folders (`W1-Local`) and zero-wait UIA Bridge (`W1-Bridge`). See **[docs/WINDOWS_SETUP.md](docs/WINDOWS_SETUP.md)** & **[docs/WINDOWS_ROADMAP.md](docs/WINDOWS_ROADMAP.md)**.
+- Official Gemini Desktop App ([download](https://gemini.google.com/app/download?entry_point=top_bar_desktop_button)) signed in with **Task mode** enabled
+- Python 3.9+ (zero pip dependencies), Node.js 18+
 
 ### Steps
+**macOS:**
 ```bash
 git clone https://github.com/keepliu28/antigravity-turbo.git
 cd antigravity-turbo
 bash install.sh --lang en
 ```
+**Windows (PowerShell):**
+```powershell
+git clone https://github.com/keepliu28/antigravity-turbo.git
+cd antigravity-turbo
+powershell -ExecutionPolicy Bypass -File install.ps1 -Lang en
+```
 
-1. **Grant macOS Accessibility once**: Run `ag-turbo doctor --open-settings`, then enable `~/.local/share/antigravity-turbo/core/gemini-ax-helper` and `/Applications/Antigravity.app`.
-2. **Connect your top-level workspace once**: Open **Gemini.app → Settings → Tasks → Connected Folders** and add your root workspace folder (e.g., `~/work` or `~/Projects`).
-3. **Warm up 4 slots & restart Antigravity (`⌘Q`)**:
+1. **macOS Accessibility (macOS only)**: Run `ag-turbo doctor --open-settings`, then enable `~/.local/share/antigravity-turbo/core/gemini-ax-helper` and `/Applications/Antigravity.app`. (Windows UIA requires no Accessibility grant.)
+2. **Gemini App Setup**:
+   - **macOS**: Open **Gemini.app → Settings → Tasks → Connected Folders** and add your root workspace folder.
+   - **Windows**: Follow **[docs/WINDOWS_SETUP.md](docs/WINDOWS_SETUP.md)** (confirm Task mode, Desktop Settings `Ctrl+,`, and click Continue once on the first-run Task onboarding dialog).
+3. **Warm up slots & restart Antigravity**:
    ```bash
    ag-turbo doctor
    ag-turbo pool 4
@@ -99,7 +111,12 @@ bash install.sh --lang en
 
 ### Clean Uninstall
 ```bash
+# macOS
 bash ~/.local/share/antigravity-turbo/uninstall.sh
+```
+```powershell
+# Windows (PowerShell)
+powershell -ExecutionPolicy Bypass -File "$env:LOCALAPPDATA\antigravity-turbo\uninstall.ps1"
 ```
 
 ---

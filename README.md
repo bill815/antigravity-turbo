@@ -2,7 +2,7 @@
 
 # ⚡ Antigravity Turbo
 
-[![Platform: macOS 15+ Apple Silicon](https://img.shields.io/badge/macOS-15%2B%20(Apple%20Silicon)-000000?logo=apple&logoColor=white)](#环境要求)
+[![Platform: macOS 15+ & Windows 10/11](https://img.shields.io/badge/Platform-macOS%2015%2B%20%7C%20Windows%2010%2F11-000000?logo=apple&logoColor=white)](#环境要求)
 [![Zero Proxy](https://img.shields.io/badge/安全架构-零反代%20%7C%20零抓包%20%7C%20官方客户端-10B981)](#安全与风控说明为什么它比反代安全)
 [![Dual-Core Async](https://img.shields.io/badge/双核引擎-免%20%2Fga%20自动分诊%20%2B%204槽异步并发-3B82F6)](#核心迭代超越原项目的-6-大跃迁)
 [![Bilingual Sidebar](https://img.shields.io/badge/左侧看板-中英双语一键切换-8B5CF6)](#左侧会话栏自动任务看板支持一句话切英文)
@@ -19,11 +19,13 @@
 
 ## 🤖 最快上手：复制下面这一句话，直接丢给 Antigravity 自己装完
 
-不需要你一步步看长文档、不需要手动复制十几条命令。**直接把下面这段话发给 Antigravity**，它会自动完成所有能自动化的安装、编译、配置与自检；**只有 macOS 必须人手点一下的权限/文件夹开关，它才会自动弹出设置窗口一步步带你点完**：
+不需要你一步步看长文档、不需要手动复制十几条命令。**直接把下面这段话发给 Antigravity**（macOS 与 Windows 均自动识别适配），它会自动完成所有能自动化的安装、编译、配置与自检；只有必须人手点一下的权限/文件夹开关，它才会一步步带你点完：
 
 ```text
-请读取 https://github.com/keepliu28/antigravity-turbo 里的 INSTALL_BY_AI.md，帮我自动克隆并安装 Antigravity Turbo 全部功能，然后跑体检；能自动装的你全包，只有必须我手动点鼠标的 macOS 权限或 Gemini App 文件夹设置，才用大白话一步步带我点完，最后帮我预热 4 个并发槽位并验证就绪。
+请读取 https://github.com/keepliu28/antigravity-turbo 里的 INSTALL_BY_AI.md，自动识别我当前系统（macOS 或 Windows）并帮我克隆安装 Antigravity Turbo 全部功能，然后跑体检；能自动装的你全包，只有必须我手动点鼠标的系统权限或 Gemini App 设置，才用大白话一步步带我点完，最后帮我预热并发槽位并验证就绪。
 ```
+
+> **🪟 Windows 新手图文指南**：如果你是 Windows 10/11 用户，想先一步步看图确认 Gemini 桌面端配置（含 6 张红框重点标注实机截图），请直接看 👉 **[Windows 小白零门槛图文配置指南 (docs/WINDOWS_SETUP.md)](docs/WINDOWS_SETUP.md)**！
 
 > **偏好英文左侧标题？** 在上面那句话末尾加一句 **「左侧标题我要英文的」** 即可（装完之后也随时可以一句话中英互切）。
 > **只想装双核 + 左侧看板，不注入通用工程规则？** 末尾加一句 **「安装时加 `--no-rules`」**。
@@ -74,8 +76,8 @@ flowchart LR
 | :--- | :--- | :--- |
 | **网络流量劫持 / 反代中转** | ❌ 劫持或转发 API 请求 | ✅ **零反代、零中转、零抓包** |
 | **Cookie / OAuth Token 提取** | ❌ 抽取凭据供第三方调用 | ✅ **零凭据提取**，不碰账号 Cookie/Token |
-| **实际执行环境** | 模拟客户端/逆向接口 | ✅ **100% 运行在本机官方 `/Applications/Gemini.app`** |
-| **底层驱动方式** | 非官方协议 | ✅ macOS 官方辅助功能 API（`AXUIElement`）后台投递文字 |
+| **实际执行环境** | 模拟客户端/逆向接口 | ✅ **100% 运行在本机官方 Gemini 桌面客户端（macOS `/Applications/Gemini.app` / Windows `Gemini.exe`）** |
+| **底层驱动方式** | 非官方协议 | ✅ 官方系统辅助功能 API（macOS `AXUIElement` / Windows 原生 `UIAutomation`）后台投递文字 |
 | **限流与额度机制** | 常用于绕过限流 | ✅ **完全遵守官方额度与限流**（你能在 Gemini App「用量限额」里实时看到正常消耗进度） |
 
 > [!CAUTION]
@@ -121,17 +123,26 @@ flowchart LR
 如果你更喜欢自己掌控每一步（不让 AI 代装），按下面 4 步 3 分钟即可搞定：
 
 ### 环境要求
-- **当前已实机验证支持**：**Apple Silicon Mac（M1–M4+ `arm64`）+ macOS 15 (Sequoia)+**
-- **🪟 Windows 支持规划**：上游原项目仅支持 macOS；我们已完成 Windows 跨平台评估（左侧双语看板、自动分诊 Hook 与增效规则 80%+ 可直接复用，后台驱动规划了原生 UIA 与通用兜底双路线），完整的真机验证与适配清单见 👉 **[Windows 适配路线图 (docs/WINDOWS_ROADMAP.md)](docs/WINDOWS_ROADMAP.md)**，即将启动 Windows 实机迭代。
-- **客户端**：已安装并登录 Google 官方 `/Applications/Gemini.app`，且账号已开通 **任务（Task）模式**
-- **基础工具**：macOS 自带 Python 3.9+（零 pip 依赖）、Node.js 18+、Xcode Command Line Tools（`xcode-select --install`）
+- **已双平台实机验证支持**：
+  - **🍎 macOS**：Apple Silicon Mac（M1–M4+ `arm64`）+ macOS 15 (Sequoia)+ + Xcode Command Line Tools (`xcode-select --install`)
+  - **🪟 Windows**：Windows 10 / 11（x64 / ARM64），已通过官方 Windows 版 Gemini 桌面客户端真机端到端验证！底层采用 **MIT 原创 Windows 原生 UI Automation 驱动（`core/uia_helper.cs`）**，由系统自带 `.NET Framework csc.exe` 零依赖 1 秒编译，自动支持 **原生本地关联目录（W1-Local）** 与 **免灰度等待的 UIA 桥接落盘（W1-Bridge）** 双模自适应。完整小白图文教程见 👉 **[docs/WINDOWS_SETUP.md](docs/WINDOWS_SETUP.md)**（适配进展与路线图见 [docs/WINDOWS_ROADMAP.md](docs/WINDOWS_ROADMAP.md)）。
+- **客户端**：已安装并登录 Google 官方桌面版 Gemini（[官方下载链接](https://gemini.google.com/app/download?entry_point=top_bar_desktop_button)），且账号已开通 **任务（Task）模式**
+- **基础工具**：Python 3.9+（零 pip 依赖）、Node.js 18+
 
 ### 第 1 步：克隆并运行一键无损安装脚本
+**macOS：**
 ```bash
 git clone https://github.com/keepliu28/antigravity-turbo.git
 cd antigravity-turbo
 bash install.sh
 ```
+**Windows (PowerShell)：**
+```powershell
+git clone https://github.com/keepliu28/antigravity-turbo.git
+cd antigravity-turbo
+powershell -ExecutionPolicy Bypass -File install.ps1
+```
+> 🪟 **Windows 用户完整图文配置与实机标注截图**：请直接移步 **[Windows 小白零门槛配置指南 (docs/WINDOWS_SETUP.md)](docs/WINDOWS_SETUP.md)**（无需手动授权辅助功能，按图确认 4 步即可开跑）。
 > **安全保障**：修改 `~/.gemini/config/mcp_config.json`、`~/.gemini/config/config.json` 与 `~/.gemini/GEMINI.md` 前都会**自动创建带时间戳的 `.bak` 备份**；增效规则仅写在 `<!-- BEGIN ANTIGRAVITY-TURBO --> ... <!-- END ANTIGRAVITY-TURBO -->` 标记块内，**绝不覆盖你的任何自定义规则**。
 >
 > 可选参数：
@@ -168,7 +179,12 @@ ag-turbo pool 4
 
 不想用了？一行命令彻底清理插件、CLI 与 `GEMINI.md` 里的标记块，**完整保留你原有的规则与其他 MCP 配置**：
 ```bash
+# macOS
 bash ~/.local/share/antigravity-turbo/uninstall.sh
+```
+```powershell
+# Windows (PowerShell)
+powershell -ExecutionPolicy Bypass -File "$env:LOCALAPPDATA\antigravity-turbo\uninstall.ps1"
 ```
 
 ---
@@ -177,25 +193,38 @@ bash ~/.local/share/antigravity-turbo/uninstall.sh
 
 ```text
 antigravity-turbo/
-├── INSTALL_BY_AI.md                 # 专供 Antigravity 执行的一句话全自动安装剧本
-├── install.sh / doctor.sh / uninstall.sh
-├── ag-turbo                         # 统一 CLI（doctor / stats / mode / lang / list / pool）
-├── core/                            # 基于 GeminiDock (MIT) + v2.0 异步双核 MCP
-│   ├── gemini-app-run               # 上游核心引擎 (MIT)
+├── INSTALL_BY_AI.md                 # 专供 Antigravity 执行的双平台全自动安装剧本
+├── install.sh / doctor.sh / uninstall.sh         # macOS 一键安装 / 体检 / 无痕卸载
+├── install.ps1 / doctor.ps1 / uninstall.ps1      # Windows 一键安装 / 体检 / 无痕卸载
+├── ag-turbo / ag-turbo.ps1 / ag-turbo.cmd        # 跨平台统一 CLI（doctor / stats / mode / lang / list / pool / connect）
+├── core/                            # 基于 GeminiDock (MIT) + v2.0 异步双核 MCP + Windows UIA 驱动
+│   ├── gemini-app-run               # 跨平台核心调度引擎 (MIT)
+│   ├── platform_utils.py            # 跨平台文件锁 / 进程探活 / 路径归一化原语
 │   ├── ax_helper.swift              # macOS 原生 AX 助手，本机现编译 (MIT)
-│   ├── run_status.py                # 状态工具 (MIT)
+│   ├── uia_helper.cs                # Windows 原生 UI Automation 助手，内置 csc.exe 零依赖现编译 (MIT)
+│   ├── run_status.py                # 跨平台状态工具 (MIT)
 │   └── mcp_server.py                # v2.0 异步双核 MCP (dispatch_async / collect / stats)
-├── plugin/ga-auto-router/           # Antigravity 原生 PreInvocation 双核自动分诊插件
+├── plugin/ga-auto-router/           # Antigravity 原生 PreInvocation 双核自动分诊插件 (hook.sh / hook.cmd / hook.mjs)
 ├── tools/conv-cli/                  # 左侧会话中/英双语自动命名与状态看板
 ├── prompts/                         # 脱敏通用版反重力桌面增效规则（中/英）
 ├── skills/gemini-app/SKILL.md       # 宿主调度技能（仅装至 ~/.agents/skills/ 防套娃）
-├── docs/WINDOWS_ROADMAP.md          # Windows 适配评估与真机迭代任务清单
-└── tests/run_all.sh                 # 全量单元测试 + 隐私防泄密红线扫描
+├── docs/
+│   ├── WINDOWS_SETUP.md             # Windows 小白零门槛图文配置指南（含 6 张高亮标注实机截图）
+│   ├── images/windows/              # 脱敏与重点标注后的 Windows Gemini App 配置截图
+│   └── WINDOWS_ROADMAP.md           # Windows 适配评估与实机落地记录
+└── tests/
+    ├── run_all.sh                   # macOS 全量单元测试 + 隐私防泄密红线扫描
+    └── run_all.ps1                  # Windows 全量单元测试 + UIA 编译 + 沙盒往返 + 隐私扫描
 ```
 
 运行全套自动化测试与防泄密扫描：
 ```bash
+# macOS
 bash tests/run_all.sh
+```
+```powershell
+# Windows (PowerShell)
+powershell -ExecutionPolicy Bypass -File tests/run_all.ps1
 ```
 
 ---
