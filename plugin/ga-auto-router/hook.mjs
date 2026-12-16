@@ -53,14 +53,26 @@ const RE_META_STATUS =
 const RE_PURE_PRIVILEGED_OR_RISKY =
   /(git\s+push|npm\s+install|pnpm\s+install|pip\s+install|brew\s+install|删库|彻底删除|停服|轮换密钥|修改权限|生产库|正式发布|点发布|drop database|rotate keys|production deploy)/i;
 
-const RE_FOREGROUND_PIPELINE =
-  /(?:^|\s)\/(xpost|xvideo|browser|compact|plan|swarm|teamwork|ux-motion-polish)\b|(小红书|公众号|发\s*x|发推|存草稿|生图|配图|画张图|封面图|截屏|录屏|剪映|配音|字幕|ppt|幻灯片|点一下|打开网页|登录账号|open browser|take screenshot|generate image)/i;
+const RE_FOREGROUND_ONLY =
+  /(?:^|\s)\/(browser|compact|plan|swarm|teamwork)\b|(截屏|录屏|剪映|点一下|打开网页|登录账号|存草稿|挂主页置顶|open browser|take screenshot)/i;
+
+const RE_MEDIA_IMAGE =
+  /(生图|配图|画张图|画一张|画个图|概念图|插画|封面图|封面底图|贴纸图|架构图|信息图|对比卡|nano\s*banana|图生图|多模态看图|审截图|批量看图|\b(generate images?|draw an? image|illustration|cover art|infographic|diagram image)\b)/i;
+
+const RE_MEDIA_AUDIO_VIDEO =
+  /(做音乐|配乐|背景音乐|\bbgm\b|写首歌|生成音乐|合成语音|配音|\btts\b|双人播客|做视频|动效视频|b-?roll|看录屏|找切点|lyria|\b(generate music|background music|soundtrack|voiceover|text to speech|motion video)\b)/i;
+
+const RE_CONTENT_PIPELINE =
+  /(?:^|\s)\/(xpost|xvideo)\b|(写篇|写个|发\s*x|发推|推特长文|公众号|小红书|对标拆解|选题库|ppt|幻灯片|演示文稿|\b(slides?|presentation|tweet thread|long[- ]?form article)\b)/i;
+
+const RE_SHORT_DIAG_OR_RESEARCH =
+  /(不通|报错|503|502|500|超时|重启|挂了|崩溃|查日志|找回|为什么.{0,8}(错|慢|挂|不通|失败)|最低价|比价|溯源|调研|搜一下|查一下|读\s*pdf|看\s*pdf|\b(503|timeout|crash|debug logs?|root cause|price compare|research)\b)/i;
 
 const RE_COMPUTE_HEAVY =
-  /(调研|研究|竞品|对比|评测|搜集|查资料|深挖|排查|审计|全仓|梳理|架构|分析|代码审查|review|扫描|找\s*bug|查一下.{0,12}原因|为什么.{0,12}(挂|错|慢|失败)|重构|写代码|实现|开发|模块|单测|单元测试|回归测试|补测试|测试覆盖|写脚本|脚本|批量|迁移|重写|优化性能|提速|写文档|长文|方案|起草|多版本|打擂台|总结.{0,12}(文件|代码|资料|日志)|整理.{0,12}(资料|代码|目录|日志)|写一个|做一套|升级|改造|\b(research|investigate|audit|codebase|refactor|implement|unit tests?|regression tests?|test coverage|benchmark|migrate|rewrite|optimize|architecture|competitor|compare|deep dive|summarize files|draft docs?|write a script)\b)/i;
+  /(调研|研究|竞品|对比|评测|搜集|查资料|深挖|溯源|比价|排查|审计|全仓|梳理|架构|分析|代码审查|review|扫描|找\s*bug|查一下.{0,12}原因|为什么.{0,12}(挂|错|慢|失败|不通)|重构|写代码|实现|开发|模块|单测|单元测试|回归测试|补测试|测试覆盖|写脚本|脚本|批量|迁移|重写|优化性能|提速|写文档|长文|方案|起草|多版本|打擂台|盲验|独立复验|总结.{0,12}(文件|代码|资料|日志|pdf)|整理.{0,12}(资料|代码|目录|日志)|写一个|做一套|升级|改造|\b(research|investigate|audit|codebase|refactor|implement|unit tests?|regression tests?|test coverage|benchmark|migrate|rewrite|optimize|architecture|competitor|compare|deep dive|summarize files|draft docs?|write a script|blind review)\b)/i;
 
 const RE_DISPLAY_OR_FINISH =
-  /(前端|界面|ui|ux|看板|仪表盘|可视化|图表|网页|预览|展示|交互|动效|浏览器|截图|推送|push|部署|发布|安装|install|页面|样式|动画|\b(frontend|dashboard|visuali[sz]e|chart|preview|interactive|webpage|browser|deploy|publish)\b)/i;
+  /(前端|界面|ui|ux|看板|仪表盘|可视化|图表|网页|预览|展示|交互|动效|浏览器|截图|推送|push|部署|发布|安装|install|页面|样式|动画|存草稿|留页|\b(frontend|dashboard|visuali[sz]e|chart|preview|interactive|webpage|browser|deploy|publish)\b)/i;
 
 const RE_HEAVY_THINK =
   /(架构|方案|深度|疑难|审计|重构|全仓|竞品|对比|评测|打擂台|优化性能|提速|设计|排查|为什么|根因|10x|100x|破界|\b(architecture|deep dive|audit|refactor|root cause|benchmark|competitor|design system|optimize)\b)/i;
@@ -251,6 +263,18 @@ function writeDebounceState(statePath, data) {
   }
 }
 
+export function inferProfile(text) {
+  if (RE_MEDIA_IMAGE.test(text)) return "image";
+  if (RE_MEDIA_AUDIO_VIDEO.test(text)) return "media";
+  if (/(?:^|\s)\/xpost\b|(发\s*x|发推|推特长文|公众号|小红书)/i.test(text)) return "xpost";
+  if (/(前端|界面|\bui\b|\bux\b|审美|原型|打擂台|看板|仪表盘)/i.test(text)) return "ui";
+  if (/(调研|竞品|比价|溯源|查资料|深挖|最低价|\b(research|competitor|compare)\b)/i.test(text)) return "research";
+  if (/(审计|排查|盲验|代码审查|review|报错|不通|503|日志|为什么|根因|\b(audit|debug|root cause|blind review)\b)/i.test(text)) {
+    return "audit";
+  }
+  return "code";
+}
+
 export function decideRoute({
   inputText,
   cwd,
@@ -262,23 +286,24 @@ export function decideRoute({
   highContextTokens = 60000,
 }) {
   const text = String(inputText || "").trim();
-  if (!text) return { route: "A", heavy: false, reason: "empty", message: "" };
-  if (RE_FORCE_LOCAL.test(text)) return { route: "A", heavy: false, reason: "force_local", message: "" };
-  if (RE_META_STATUS.test(text)) return { route: "A", heavy: false, reason: "meta_status", message: "" };
-  if (RE_SMALL_TALK_ONLY.test(text)) return { route: "A", heavy: false, reason: "small_talk", message: "" };
+  if (!text) return { route: "A", heavy: false, profile: "", reason: "empty", message: "" };
+  if (RE_FORCE_LOCAL.test(text)) return { route: "A", heavy: false, profile: "", reason: "force_local", message: "" };
+  if (RE_META_STATUS.test(text)) return { route: "A", heavy: false, profile: "", reason: "meta_status", message: "" };
+  if (RE_SMALL_TALK_ONLY.test(text)) return { route: "A", heavy: false, profile: "", reason: "small_talk", message: "" };
 
   const targetDir = cwd || workspacePaths[0] || "";
   const matchedMount = matchMountedDir(targetDir, pool?.mounts || []);
   const forceGa = RE_FORCE_GA.test(text);
 
   if (mode === "off" && !forceGa) {
-    return { route: "A", heavy: false, reason: "mode_off", message: "" };
+    return { route: "A", heavy: false, profile: "", reason: "mode_off", message: "" };
   }
 
   if (!matchedMount || !appRunning || !pool || pool.total === 0) {
     return {
       route: "A",
       heavy: false,
+      profile: "",
       reason: !matchedMount ? "unmounted" : !appRunning ? "app_offline" : "no_pool",
       message: "",
     };
@@ -286,50 +311,79 @@ export function decideRoute({
 
   const heavy = RE_HEAVY_THINK.test(text) || text.length >= 160;
   const highCtx = contextTokens >= highContextTokens;
+  const profile = inferProfile(text);
   const slotInfo = `空闲 ${pool.idle}/${pool.total} 槽`;
   const ctxTag = highCtx ? `｜高水位上下文(${Math.round(contextTokens / 1000)}k)` : "";
   const heavyTag = heavy ? "，开启 heavy=true([重]思考档)" : "";
+  const profArg = profile ? `, profile="${profile}"` : "";
 
   if (forceGa) {
     return {
       route: "FORCE_B",
       heavy,
+      profile,
       reason: "explicit_ga",
       message:
-        `[GA-AUTO·B档强制] 目录已挂(${matchedMount})｜${slotInfo}${ctxTag}。` +
-        `用户明确指定交 GA 后台：立刻用 gemini-app.dispatch_async(dir="${targetDir}"${heavy ? ", heavy=true" : ""}) 异步派发` +
-        `（旧会话未刷新工具时用 run_command WaitMsBeforeAsync=500 后台跑 gemini-app-run），0 阻塞并用一行播报进度。`,
+        `[GA-AUTO·B档强制] 目录已挂(${matchedMount})｜${slotInfo}${ctxTag}｜外脑=${profile}。` +
+        `用户明确指定交 GA 后台：立刻用 gemini-app.dispatch_async(dir="${targetDir}"${profArg}${heavy ? ", heavy=true" : ""}) 异步派发` +
+        `（旧会话未刷新工具时用 run_command WaitMsBeforeAsync=500 后台跑 gemini-app-run），成品落盘、只收 ≤12 行路径清单，并用一行播报进度。`,
     };
   }
 
-  const computeHit = RE_COMPUTE_HEAVY.test(text);
+  const imageHit = RE_MEDIA_IMAGE.test(text);
+  const mediaHit = RE_MEDIA_AUDIO_VIDEO.test(text);
+  const contentHit = RE_CONTENT_PIPELINE.test(text);
+  const shortDiagHit = RE_SHORT_DIAG_OR_RESEARCH.test(text);
+  const computeHit = RE_COMPUTE_HEAVY.test(text) || shortDiagHit;
   const displayHit = RE_DISPLAY_OR_FINISH.test(text);
-  const foregroundPipeline = RE_FOREGROUND_PIPELINE.test(text);
-  const privilegedOnly = RE_PURE_PRIVILEGED_OR_RISKY.test(text) && !computeHit;
+  const foregroundOnly = RE_FOREGROUND_ONLY.test(text);
+  const privilegedOnly = RE_PURE_PRIVILEGED_OR_RISKY.test(text) && !computeHit && !imageHit && !mediaHit;
 
-  if (privilegedOnly) return { route: "A", heavy: false, reason: "privileged_or_risky", message: "" };
-  if (foregroundPipeline && !computeHit) return { route: "A", heavy: false, reason: "foreground_pipeline", message: "" };
+  if (privilegedOnly) return { route: "A", heavy: false, profile: "", reason: "privileged_or_risky", message: "" };
+  if (foregroundOnly && !computeHit && !imageHit && !mediaHit && !contentHit) {
+    return { route: "A", heavy: false, profile: "", reason: "foreground_only", message: "" };
+  }
 
   const compactLen = text.replace(/\s+/g, "").length;
-  if (compactLen <= 14 && !computeHit) {
-    return { route: "A", heavy: false, reason: "short_quick_qa", message: "" };
+  if (compactLen <= 14 && !computeHit && !imageHit && !mediaHit && !contentHit) {
+    return { route: "A", heavy: false, profile: "", reason: "short_quick_qa", message: "" };
   }
 
   if (pool.idle <= 0) {
-    return { route: "A", heavy: false, reason: "pool_full", message: "" };
+    return { route: "A", heavy: false, profile: "", reason: "pool_full", message: "" };
   }
 
-  // Tier C: Dual-core parallel scatter-gather
-  if ((computeHit && displayHit) || (computeHit && compactLen >= 65)) {
+  // Tier B (Media Factory): Nano Banana image gen / Lyria 3.5 music / TTS / 2D motion / multimodal inspection
+  if ((imageHit || mediaHit) && !contentHit && !displayHit) {
+    const mediaProfile = imageHit ? "image" : "media";
+    const mediaDesc = imageHit
+      ? "GA 内置 Nano Banana 2048px 生图/信息图引擎（0 反重力生图额度）"
+      : "GA 内置 Lyria 3.5 音乐 / TTS 配音 / 2D 动效视频与多模态看图引擎";
+    return {
+      route: "B",
+      heavy: false,
+      profile: mediaProfile,
+      reason: imageHit ? "ga_media_image" : "ga_media_audio_video",
+      message:
+        `[GA-AUTO·B档媒体外包] 目录已挂(${matchedMount})｜${slotInfo}${ctxTag}｜外脑=${mediaProfile}。` +
+        `优先走 ${mediaDesc}：立刻用 gemini-app.dispatch_async(dir="${targetDir}", profile="${mediaProfile}") 传极简主题与目标落盘路径` +
+        `（GA 自己读 .ga-brain 审美规范并落盘文件，只回 ≤12 行路径清单，反重力最后拿图/音频验收）。`,
+    };
+  }
+
+  // Tier C: Dual-core parallel scatter-gather (Content/PPT/Video pipelines OR Compute+Display)
+  if (contentHit || (computeHit && displayHit) || (computeHit && compactLen >= 65) || ((imageHit || mediaHit) && displayHit)) {
     const maxParallel = Math.min(pool.idle, 3);
     return {
       route: "C",
       heavy,
-      reason: "dual_core_parallel",
+      profile,
+      reason: contentHit ? "content_dual_core" : "dual_core_parallel",
       message:
-        `[GA-AUTO·C档双核并行] 目录已挂(${matchedMount})｜${slotInfo}${ctxTag}。` +
-        `检测到复合重活+前台展示/收尾：优先拆出 1~${maxParallel} 路调研/多文件排查/编码测试，立刻用 gemini-app.dispatch_async(dir="${targetDir}"${heavy ? ", heavy=true" : ""}) 并发甩进 GA 后台${heavyTag}；` +
-        `反重力 0 阻塞同步做前台展示/架构骨架/宿主机验收，完成后 collect 合流，仅用一行告知用户后台分工。`,
+        `[GA-AUTO·C档双核并行] 目录已挂(${matchedMount})｜${slotInfo}${ctxTag}｜外脑=${profile}。` +
+        `检测到复合/内容/多媒体任务：优先拆出 1~${maxParallel} 路重活（联网调研/资料脱水/Nano Banana 生图/Lyria BGM/初稿自检/多版原型/排查单测）` +
+        `用 gemini-app.dispatch_async(dir="${targetDir}"${profArg}${heavy ? ", heavy=true" : ""}) 并发甩进 GA 后台${heavyTag}；` +
+        `反重力 0 阻塞专注前台定调/交互展示/存草稿留页与终验，收 ≤12 行路径清单后合流，仅用一行告知用户后台分工。`,
     };
   }
 
@@ -338,15 +392,16 @@ export function decideRoute({
     return {
       route: "B",
       heavy,
-      reason: computeHit ? "compute_heavy" : "high_context_offload",
+      profile,
+      reason: shortDiagHit ? "short_diag_or_research" : computeHit ? "compute_heavy" : "high_context_offload",
       message:
-        `[GA-AUTO·B档后台分流] 目录已挂(${matchedMount})｜${slotInfo}${ctxTag}。` +
-        `命中 GA 高杠杆重算区：立刻用 gemini-app.dispatch_async(dir="${targetDir}"${heavy ? ", heavy=true" : ""}) 异步派给 GA 后台执行${heavyTag}` +
-        `（旧会话未刷新工具时用 run_command WaitMsBeforeAsync=500 跑 gemini-app-run），反重力只负责补全任务书、一行播报与收菜真机验收。`,
+        `[GA-AUTO·B档后台分流] 目录已挂(${matchedMount})｜${slotInfo}${ctxTag}｜外脑=${profile}。` +
+        `命中 GA 高杠杆重算区：立刻用 gemini-app.dispatch_async(dir="${targetDir}"${profArg}${heavy ? ", heavy=true" : ""}) 异步派给 GA 后台执行${heavyTag}` +
+        `（旧会话未刷新工具时用 run_command WaitMsBeforeAsync=500 跑 gemini-app-run），产物落盘只回 ≤12 行清单，反重力负责一行播报与真机验收。`,
     };
   }
 
-  return { route: "A", heavy: false, reason: "default_local", message: "" };
+  return { route: "A", heavy: false, profile: "", reason: "default_local", message: "" };
 }
 
 function main() {

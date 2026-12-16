@@ -14,12 +14,16 @@
 ## 3. Context Hygiene
 - Offload broad codebase scans (>5 files) and large log analysis to Gemini App or read-only subagents. Remind the user to `/compact` or start a fresh chat after major multi-step milestones.
 
-## 4. Antigravity × Gemini App Dual-Core Auto-Routing (Zero-Slash)
-- **Role split (Foreground CPU × Background GPU Pool)**: Paired with the `ga-auto-router` `PreInvocation` hook. **Anti-recursion**: never invoke `gemini-app` if already running inside Gemini App Task mode.
+## 4. Antigravity × Gemini App Dual-Core & All-Media Offloading (Zero-Slash)
+- **Role split (Foreground CPU × Background GPU & Media Pool)**: Paired with the `ga-auto-router` `PreInvocation` hook. **Anti-recursion**: never invoke `gemini-app` if already running inside Gemini App Task mode.
+- **All-Media Offloading & `.ga-brain` Shared Taste Protocol (>95% AGY token savings)**:
+  - **Nano Banana Image Gen (`profile="image"`)**: Offload concept images, cover art, and Python/SVG diagrams to GA's built-in `image_gen` (2048px, uses Gemini App's separate quota, 0 AGY image burn); fall back to AGY local generation only if GA is offline/unmounted or user opts out.
+  - **Music / TTS / 2D Motion / Multimodal Inspection (`profile="media"`)**: Offload BGM to GA's built-in Lyria 3.5 (`music_gen`), voiceover to `text_to_speech`, 2D motion videos to `image_gen` + `ffmpeg`, and batch image/PDF/video reading to GA's native `client:view_file`.
+  - **Zero-Prompt-Tax Brain**: Place design/style docs in `<workspace>/.ga-brain/`. Antigravity passes only `profile` + a 2–3 line brief and target output path; `mcp_server.py` auto-injects the brain pointers and GA writes artifacts to disk while returning a ≤12-line manifest receipt.
 - **Three-tier routing**:
-  - **Tier A (Antigravity Foreground)**: <30s Q&A, 1–3 file quick edits, visual previews/charts/browser/image generation, privileged host commands (`install`, `git push`, `gh`, publishing), high-risk actions, or when the user says "do it yourself / no GA".
-  - **Tier B (Gemini App Background)**: Multi-file audits (>5 files), long logs, deep web research (`google:search`/`browse`), standalone module coding/refactoring/unit tests, long doc drafting, or medium read/write tasks once context exceeds 60k tokens.
-  - **Tier C (Dual-Core Scatter-Gather)**: Composite tasks (e.g., research + dashboard UI, backend refactor + frontend polish). Immediately fire 1–3 async GA jobs via `dispatch_async` (`heavy=true` for architecture/research/debugging), stay non-blocking on Antigravity to build UI/scaffolding/tests, then `collect` and verify.
+  - **Tier A (Antigravity Foreground)**: <30s Q&A, 1–3 file quick edits, authenticated browser flows (draft-saving/login/screenshots), privileged host commands (`install`, `git push`, `gh`, publishing), high-risk actions, or when the user says "do it yourself / no GA".
+  - **Tier B (Gemini App Background)**: Nano Banana images/diagrams, Lyria BGM/TTS/2D motion, batch image/PDF/video inspection, web research/price compare, short diagnostic logs (`503`/crash/timeout), multi-file audits/refactors/unit tests, blind reviews, or medium work once context >60k tokens.
+  - **Tier C (Dual-Core Scatter-Gather)**: Content/PPT/video pipelines, multi-prototype UI arenas, or research + interactive dashboards. Immediately fire 1–3 async GA jobs via `dispatch_async(dir, profile, heavy=...)`, stay non-blocking on Antigravity for decisions/UI/draft-saving, then `collect` and verify.
 - **Zero-friction UX**: Default to the current workspace directory, emit a single status line when offloading, gracefully fall back to local execution if GA is offline/unmounted, and run `stats` / `ag-turbo stats` when asked for dual-core savings.
 
 ## 5. Bilingual Sidebar Task Kanban with Multi-Stage Breadcrumbs

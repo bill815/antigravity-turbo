@@ -83,8 +83,39 @@ def _subprocess_env() -> dict[str, str]:
     return env
 
 
-SERVER_INFO = {"name": "gemini-app", "version": "2.0.0"}
+SERVER_INFO = {"name": "gemini-app", "version": "2.1.0"}
 PROTOCOL_VERSION = "2024-11-05"
+
+PROFILE_SPECS: dict[str, tuple[list[str], str]] = {
+    "image": (
+        ["TASTE-IMAGE.md", "PROTOCOL.md"],
+        "优先调用内置 image_gen:generate_image（Nano Banana 2048px）生图，并用 PIL 转为 .png 精裁落盘（含精确中文标牌的架构图/对比卡用 python3 绘制防乱码）。",
+    ),
+    "media": (
+        ["TASTE-MEDIA.md", "PROTOCOL.md"],
+        "BGM 用内置 music_gen:generate_music（Lyria 3.5），旁白用 text_to_speech:generate_speech，2D 动效视频用 image_gen + ffmpeg/python 合成落盘；任务模式无原生 Veo 时诚实标明。",
+    ),
+    "ui": (
+        ["TASTE-UI.md", "PROTOCOL.md"],
+        "严格遵循 TASTE-UI 审美档位、Anti-Slop 黑名单与无障碍大热区规范，产出真实可运行组件或原型。",
+    ),
+    "xpost": (
+        ["TASTE-XPOST.md", "PROTOCOL.md"],
+        "严格基于已有原话与一手事实起草/自检（绝不编造作者未说过的经历，不代点外部发布），长稿直接落盘为 .md。",
+    ),
+    "research": (
+        ["PROTOCOL.md"],
+        "充分利用内置 google:search 与 google:browse 交叉核验，完整调研报告直接落盘为 research.md。",
+    ),
+    "audit": (
+        ["PROTOCOL.md"],
+        "以独立干净视角查实证、跑测试、找反例，详细报告直接落盘，不把长日志贴回 result.md。",
+    ),
+    "code": (
+        ["PROTOCOL.md"],
+        "直接修改代码并跑通验证命令，将详细变更记录落盘。",
+    ),
+}
 
 TOOLS = [
     {
@@ -96,6 +127,11 @@ TOOLS = [
                 "dir": {"type": "string", "description": "目标项目文件夹绝对路径"},
                 "brief_text": {"type": "string", "description": "任务书正文内容"},
                 "label": {"type": "string", "description": "可选：简短中文任务标签（用于双核战报）", "default": ""},
+                "profile": {
+                    "type": "string",
+                    "description": "可选：共享外脑档案（image|media|ui|xpost|research|audit|code），自动注入 .ga-brain 规范指针与 ≤12 行极简路径回执约束",
+                    "default": "",
+                },
                 "heavy": {
                     "type": "boolean",
                     "description": "是否启用 GA 最强思考档（自动在任务书首行加 [重]）",
@@ -114,7 +150,12 @@ TOOLS = [
             "properties": {
                 "dir": {"type": "string", "description": "目标项目文件夹绝对路径"},
                 "brief_text": {"type": "string", "description": "任务书正文内容"},
-                "label": {"type": "string", "description": "简短中文任务标签（如：全仓排查 / 补单测）", "default": ""},
+                "label": {"type": "string", "description": "简短中文任务标签（如：全仓排查 / 补单测 / NanoBanana生图）", "default": ""},
+                "profile": {
+                    "type": "string",
+                    "description": "可选：共享外脑档案（image|media|ui|xpost|research|audit|code），0-Token 自动注入 .ga-brain 规范指针与极简落盘协议",
+                    "default": "",
+                },
                 "heavy": {
                     "type": "boolean",
                     "description": "是否启用 GA 最强思考档（自动在任务书首行加 [重]）",
@@ -181,6 +222,50 @@ TOOLS = [
         },
     },
 ]
+
+
+def _find_brain_dir(project_dir: str) -> Path | None:
+    env_dir = os.environ.get("AG_TURBO_BRAIN_DIR", "").strip()
+    if env_dir:
+        p = Path(env_dir).expanduser()
+        if p.is_dir():
+            return p
+    try:
+        cur = Path(project_dir).expanduser().resolve()
+    except Exception:
+        cur = Path(project_dir)
+    if cur.is_file():
+        cur = cur.parent
+    for _ in range(6):
+        cand = cur / ".ga-brain"
+        if cand.is_dir():
+            return cand
+        if cur.parent == cur:
+            break
+        cur = cur.parent
+    return None
+
+
+def _compose_brief(project_dir: str, brief_text: str, heavy: bool, profile: str = "") -> str:
+    prof = str(profile or "").strip().lower()
+    body = brief_text or ""
+    if prof and prof in PROFILE_SPECS:
+        want_files, hint = PROFILE_SPECS[prof]
+        brain_dir = _find_brain_dir(project_dir)
+        found_paths: list[str] = []
+        if brain_dir:
+            for fname in want_files:
+                fp = brain_dir / fname
+                if fp.is_file():
+                    found_paths.append(str(fp))
+        header_lines = [f"[GA共享外脑·profile={prof}]"]
+        if found_paths:
+            header_lines.append("动手前请先用 client:view_file 读取规范：" + "、".join(found_paths) + "。")
+        header_lines.append(
+            f"执行提示：{hint} 成品直接写入本地目标目录，result.md 严控 ≤12 行（状态/产物路径与规格/核心结论/待接手，禁贴大段全文或日志），末尾写 DONE。"
+        )
+        body = "\n".join(header_lines) + "\n\n" + body.lstrip()
+    return _apply_heavy_marker(body, heavy)
 
 
 def _apply_heavy_marker(brief_text: str, heavy: bool) -> str:
@@ -253,8 +338,9 @@ def _run_dispatch(
     conv_id: str = "",
     heavy: bool = False,
     label: str = "",
+    profile: str = "",
 ) -> dict:
-    final_brief = _apply_heavy_marker(brief_text, heavy)
+    final_brief = _compose_brief(project_dir, brief_text, heavy, profile)
     t0 = time.monotonic()
     with tempfile.NamedTemporaryFile("w", suffix=".md", prefix="mcp-brief-", delete=False, encoding="utf-8") as tf:
         tf.write(final_brief)
@@ -282,6 +368,7 @@ def _run_dispatch(
                     "mode": "followup" if conv_id else "sync",
                     "dir": project_dir,
                     "label": label or Path(project_dir).name,
+                    "profile": profile or "",
                     "heavy": bool(heavy),
                     "ok": False,
                     "returncode": proc.returncode,
@@ -304,6 +391,7 @@ def _run_dispatch(
                 "mode": "followup" if conv_id else "sync",
                 "dir": project_dir,
                 "label": label or Path(project_dir).name,
+                "profile": profile or "",
                 "heavy": bool(heavy),
                 "ok": True,
                 "returncode": 0,
@@ -336,13 +424,14 @@ def _run_dispatch_async(
     conv_id: str = "",
     heavy: bool = False,
     label: str = "",
+    profile: str = "",
 ) -> dict:
     ASYNC_JOBS_DIR.mkdir(parents=True, exist_ok=True)
     _cleanup_old_async_jobs()
 
     ts_tag = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
     job_id = f"ga-{ts_tag}-{uuid.uuid4().hex[:6]}"
-    final_brief = _apply_heavy_marker(brief_text, heavy)
+    final_brief = _compose_brief(project_dir, brief_text, heavy, profile)
 
     brief_path = ASYNC_JOBS_DIR / f"{job_id}.brief.md"
     meta_path = ASYNC_JOBS_DIR / f"{job_id}.meta.json"
@@ -356,6 +445,7 @@ def _run_dispatch_async(
         "job_id": job_id,
         "dir": project_dir,
         "label": label or Path(project_dir).name,
+        "profile": profile or "",
         "heavy": bool(heavy),
         "timeout": float(timeout),
         "conv_id": conv_id or "",
@@ -399,6 +489,7 @@ def _run_dispatch_async(
         "status": "running",
         "dir": project_dir,
         "label": meta["label"],
+        "profile": meta["profile"],
         "heavy": meta["heavy"],
         "started_at": meta["started_at"],
         "hint": "已异步派发到 Gemini App 后台，主控可立刻并发派下一单或继续前台展示；稍后调 collect(job_id) 收菜。",
@@ -416,6 +507,7 @@ def _execute_async_job_worker(meta_path_str: str) -> int:
     conv_id = str(meta.get("conv_id") or "")
     heavy = bool(meta.get("heavy", False))
     label = str(meta.get("label") or Path(project_dir).name)
+    profile = str(meta.get("profile") or "")
     brief_text = brief_path.read_text(encoding="utf-8", errors="replace") if brief_path.is_file() else ""
 
     cmd = build_cli_cmd(CLI_BIN, ["--dir", project_dir, "--brief", str(brief_path), "--timeout", str(timeout)])
@@ -448,6 +540,7 @@ def _execute_async_job_worker(meta_path_str: str) -> int:
         "job_id": meta["job_id"],
         "dir": project_dir,
         "label": label,
+        "profile": profile,
         "heavy": heavy,
         "status": "done" if ok else "failed",
         "ok": ok,
@@ -473,6 +566,7 @@ def _execute_async_job_worker(meta_path_str: str) -> int:
             "job_id": meta["job_id"],
             "dir": project_dir,
             "label": label,
+            "profile": profile,
             "heavy": heavy,
             "ok": ok,
             "returncode": proc.returncode,
@@ -676,6 +770,7 @@ def handle_request(req: dict) -> dict | None:
                 float(args.get("timeout", 15)),
                 heavy=bool(args.get("heavy", False)),
                 label=str(args.get("label", "")),
+                profile=str(args.get("profile", "")),
             )
         elif name == "dispatch_async":
             res = _run_dispatch_async(
@@ -685,6 +780,7 @@ def handle_request(req: dict) -> dict | None:
                 conv_id=str(args.get("conv_id", "")),
                 heavy=bool(args.get("heavy", False)),
                 label=str(args.get("label", "")),
+                profile=str(args.get("profile", "")),
             )
         elif name == "collect":
             res = _run_collect(

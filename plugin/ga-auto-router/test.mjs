@@ -79,7 +79,34 @@ assert.equal(
   "A",
 );
 
-// 7. Cross-platform Windows drive-letter case & root matching
+// 7. Media Factory (Nano Banana image / Lyria 3.5 music / TTS / 2D motion) & Content Dual-Core & Short Diag
+const imgRes = decideRoute({ inputText: "帮我画一张暖米纸贴纸风封面底图", cwd: CWD, pool: MOCK_POOL, appRunning: true });
+assert.equal(imgRes.route, "B");
+assert.equal(imgRes.profile, "image");
+
+const bgmRes = decideRoute({ inputText: "做一段 30 秒科技口播背景音乐 BGM", cwd: CWD, pool: MOCK_POOL, appRunning: true });
+assert.equal(bgmRes.route, "B");
+assert.equal(bgmRes.profile, "media");
+
+const xpostRes = decideRoute({ inputText: "/xpost 写篇双核提效实战长文", cwd: CWD, pool: MOCK_POOL, appRunning: true });
+assert.equal(xpostRes.route, "C");
+assert.equal(xpostRes.profile, "xpost");
+
+const pptRes = decideRoute({ inputText: "帮我做一份产品发布 PPT 幻灯片", cwd: CWD, pool: MOCK_POOL, appRunning: true });
+assert.equal(pptRes.route, "C");
+
+const shortDiagRes = decideRoute({ inputText: "为什么503不通了", cwd: CWD, pool: MOCK_POOL, appRunning: true });
+assert.equal(shortDiagRes.route, "B");
+assert.equal(shortDiagRes.profile, "audit");
+
+const shortPriceRes = decideRoute({ inputText: "最低价com域名", cwd: CWD, pool: MOCK_POOL, appRunning: true });
+assert.equal(shortPriceRes.route, "B");
+assert.equal(shortPriceRes.profile, "research");
+
+// Pure browser login / screenshot stays Tier A
+assert.equal(decideRoute({ inputText: "打开网页登录账号", cwd: CWD, pool: MOCK_POOL, appRunning: true }).route, "A");
+
+// 8. Cross-platform Windows drive-letter case & root matching
 assert.equal(matchMountedDir("e:\\code\\my-app", ["E:\\Code"]), "E:\\Code");
 assert.equal(matchMountedDir("E:\\Code", ["e:\\code\\"]), "e:\\code\\");
 assert.equal(matchMountedDir("E:\\Code\\sub\\proj", ["E:\\"]), "E:\\");

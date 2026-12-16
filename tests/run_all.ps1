@@ -109,18 +109,26 @@ print({str(result_file)!r})
     assert set(["dispatch", "dispatch_async", "collect", "followup", "status", "stats"]).issubset(tools), tools
 
     t0 = time.monotonic()
+    # Verify .ga-brain auto-discovery + profile pointer injection (v2.1)
+    brain_dir = td_path / ".ga-brain"
+    brain_dir.mkdir(parents=True, exist_ok=True)
+    (brain_dir / "TASTE-IMAGE.md").write_text("# Test Taste\n", encoding="utf-8")
+    (brain_dir / "PROTOCOL.md").write_text("# Test Protocol\n", encoding="utf-8")
+    sub_dir = td_path / "sub" / "proj"
+    sub_dir.mkdir(parents=True, exist_ok=True)
+
     r2 = rpc({"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {
         "name": "dispatch_async",
-        "arguments": {"dir": str(td_path), "brief_text": "Audit architecture", "heavy": True, "label": "audit"}
+        "arguments": {"dir": str(sub_dir), "brief_text": "Audit architecture", "heavy": True, "profile": "image", "label": "audit"}
     }})
     ms = (time.monotonic() - t0) * 1000
     d2 = json.loads(r2["result"]["content"][0]["text"])
-    assert d2["status"] == "running" and ms < 2500, (d2, ms)
+    assert d2["status"] == "running" and d2["profile"] == "image" and ms < 2500, (d2, ms)
 
     d3 = json.loads(rpc({"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {
         "name": "collect", "arguments": {"job_id": d2["job_id"], "wait_sec": 10}
     }})["result"]["content"][0]["text"])
-    assert d3["status"] == "done" and "[重] Audit architecture" in d3["result"], d3
+    assert d3["status"] == "done" and "[重] [GA共享外脑·profile=image]" in d3["result"], d3
 
     d4 = json.loads(rpc({"jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": {
         "name": "stats", "arguments": {"days": 7}

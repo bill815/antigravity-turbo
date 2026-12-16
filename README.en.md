@@ -50,7 +50,7 @@ flowchart LR
 | Capability | Upstream ([GeminiDock](https://github.com/hejingzhouai/geminidock)) | ⚡ Antigravity Turbo |
 | :--- | :--- | :--- |
 | **Invocation** | Manual `/ga` or explicit request | **Zero-Slash `PreInvocation` Auto-Router** aware of mounts, live free slots, workload class, and >60k context pressure |
-| **Concurrency** | Synchronous blocking wait | **Non-Blocking 4-Slot Async MCP (`dispatch_async` / `collect` / `stats`)** with automatic `[重]` heavy-think tier |
+| **Concurrency & All-Media** | Synchronous blocking wait | **Non-Blocking 4-Slot Async MCP v2.1 + All-Media Offload + `.ga-brain` Shared Taste Brain**: offload **Nano Banana 2048px images, Lyria 3.5 music/BGM, TTS voiceover, and batch image/PDF/video inspection** to Gemini App's separate quota; GA reads `.ga-brain/` directly and returns ≤12-line manifest receipts (>95% AGY token savings) |
 | **Sidebar Organization** | None | **Bilingual Multi-Stage Kanban (`conv-cli`)**: automatic status icons + chronological stage breadcrumbs (`Task A \| Task B \| Task C`) so switching tasks mid-chat never wipes earlier topics; switch EN/ZH in one sentence |
 | **Antigravity Rules** | Minimal dispatch snippet | **Modular Curated Boost Rules** injected inside fenced markers (never overwrites your rules, automatic `.bak` backups) |
 | **Onboarding UX** | 4 manual terminal steps | **One-Sentence AI Installer** (`INSTALL_BY_AI.md` + `doctor.sh --json` + auto-open macOS settings) |

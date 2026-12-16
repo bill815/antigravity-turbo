@@ -1,11 +1,11 @@
 ---
 name: gemini-app
-description: Antigravity × Gemini App dual-core async scheduler: offload coding, refactoring, unit tests, codebase audits, and deep web research to local Gemini App Task mode (4-slot parallel pool, [重] heavy-think tier, zero-slash auto-routing, and dual-core savings stats).
+description: Antigravity × Gemini App dual-core async & all-media scheduler: offload Nano Banana 2048px image generation, Lyria 3.5 music/BGM, TTS voiceover, multimodal image/PDF/video inspection, coding, refactoring, unit tests, audits, and deep web research to local Gemini App Task mode (4-slot parallel pool, .ga-brain shared taste profiles, [重] heavy-think tier, zero-slash auto-routing, and ≤12-line manifest receipts).
 ---
 
-# Antigravity × Local Gemini App (GA) Dual-Core Scheduler
+# Antigravity × Local Gemini App (GA) Dual-Core & All-Media Scheduler
 
-Offload high-token, file-verifiable compute workloads to the local official Gemini Desktop App Task mode (macOS `/Applications/Gemini.app` via `AXUIElement`, or Windows `Gemini.exe` via native `UIAutomation`, up to 4 concurrent background slots), keeping Antigravity focused on high-impact visual presentation, interactive UX, host-privileged commands, and final verification.
+Offload high-token compute and media-generation workloads to the local official Gemini Desktop App Task mode (macOS `/Applications/Gemini.app` via `AXUIElement`, or Windows `Gemini.exe` via native `UIAutomation`, up to 4 concurrent background slots), keeping Antigravity focused on foreground taste/decisions, authenticated browser workflows, host-privileged commands, and final verification.
 
 > **Anti-Recursion Guard**: Never invoke this skill or the `gemini-app` MCP when running inside Gemini App Task mode itself.
 
@@ -15,34 +15,30 @@ Paired with the global `ga-auto-router` `PreInvocation` plugin:
 
 | Tier | Workload | Execution |
 | :--- | :--- | :--- |
-| **Tier A · Foreground** | <30s Q&A, 1–3 file quick fixes, UI previews/charts/browser/images, host privileged cmds (`install`/`git push`/`gh`), high-risk ops, or user says "do it yourself / no GA". | Antigravity directly. |
-| **Tier B · Background** | >5 file audits, long logs, deep web research (uses GA built-in search/browse), standalone modules/refactors/unit tests, long doc drafts, or medium work when context >60k tokens. | `dispatch_async` → single status line → `collect` & verify. |
-| **Tier C · Dual-Core Parallel** | Composite deliverables (research + interactive dashboard, backend refactor + UI upgrade, multi-option arena). | Fire 1–3 parallel `dispatch_async` jobs to GA while Antigravity stays 0-blocking on foreground UI/scaffolding/tests → `collect` & integrate. |
+| **Tier A · Foreground** | <30s Q&A, 1–3 file quick fixes, authenticated browser flows (draft-saving/login/screenshots), host privileged cmds (`install`/`git push`/`gh`), high-risk ops, or user says "do it yourself / no GA". | Antigravity directly. |
+| **Tier B · Background & Media Factory** | **Nano Banana 2048px image/infographic gen (`profile="image"`)**, **Lyria 3.5 music/BGM & TTS & 2D motion video (`profile="media"`)**, batch image/PDF/video inspection, deep web research/price compare, short diagnostic logs (`503`/crash/timeout), >5 file audits/refactors/unit tests, blind review (replaces local `research` subagent), or medium work when context >60k tokens. | `dispatch_async(dir, profile, brief_text)` → single status line → `collect` ≤12-line manifest & verify. |
+| **Tier C · Dual-Core Parallel** | Content/PPT/video pipelines (research digestion + drafting + self-check + media assets in GA; human voice calibration + browser draft-saving in AGY), multi-variant UI/prototype arenas, or research + interactive dashboards. | Fire 1–3 parallel `dispatch_async` jobs to GA while Antigravity stays 0-blocking on foreground decisions/UI/verification → `collect` & integrate. |
 
-## 2. MCP Tools (`gemini-app` v2.0)
+## 2. Shared Taste Brain (`.ga-brain`) & Zero-Prompt-Tax Protocol
 
-1. **`dispatch_async(dir, brief_text, label, heavy, timeout, conv_id)`** *(Preferred default — 0-blocking)*
-   - Set `heavy=true` for architecture, deep research, root-cause debugging, or audits (auto-prepends `[重]` for GA strongest thinking tier).
-   - Call multiple times in one turn to saturate the 4-slot pool.
+To cut Antigravity prompt & return token burn by **>95%**:
+1. Place workspace design/media/style rules in `<workspace-root>/.ga-brain/` (`PROTOCOL.md`, `TASTE-IMAGE.md`, `TASTE-MEDIA.md`, `TASTE-UI.md`, `TASTE-XPOST.md`).
+2. When calling `dispatch_async(..., profile="image|media|ui|xpost|research|audit|code")`, `mcp_server.py` v2.1 automatically walks up from `dir` to locate `.ga-brain/` and injects a 2-line zero-token pointer telling GA to `client:view_file` the matching taste card directly on **GA's own token budget**.
+3. **Drop-Box Manifest Rule**: Antigravity sends only a 2–3 line task brief (topic + target output file path). GA writes finished PNGs/MP3s/WAVs/MP4s/MDs directly to local disk and returns a **≤12-line receipt** in `result.md` (status, file paths + specs, 1–3 line takeaway, next handoff action) ending with `DONE`.
+
+## 3. MCP Tools (`gemini-app` v2.1)
+
+1. **`dispatch_async(dir, brief_text, label, profile, heavy, timeout, conv_id)`** *(Preferred default — 0-blocking)*
+   - Pass `profile="image"` for Nano Banana 2048px image gen / Python-rendered diagrams (uses Gemini App's separate quota, 0 AGY image quota).
+   - Pass `profile="media"` for Lyria 3.5 BGM (`music_gen`), TTS (`text_to_speech`), 2D motion MP4 (`image_gen` + `ffmpeg`), or batch image/PDF/video analysis (`client:view_file`). Note: Task mode currently has no native Veo video model.
+   - Pass `profile="ui" | "xpost" | "research" | "audit" | "code"` for other workloads; set `heavy=true` for architecture, deep research, root-cause debugging, or blind reviews (auto-prepends `[重]`).
 2. **`collect(job_id, wait_sec, include_full_result)`**
-   - `wait_sec=0` polls immediately; `wait_sec=120` waits up to 2 minutes and returns full `result.md`. Omit `job_id` to list all recent async jobs.
+   - `wait_sec=0` polls immediately; `wait_sec=120` waits up to 2 minutes and returns the compact `result.md`.
 3. **`stats(days=7)`**
    - Returns dual-core metrics: completed jobs, success rate, total GA compute seconds, estimated Antigravity tokens saved, and live pool slots.
 4. **`dispatch` / `followup` / `status`**
-   - Fully backwards-compatible synchronous dispatch, conversation follow-up (auto-lookup recent `conv_id` via `status(all=true)`), and status checks.
+   - Fully backwards-compatible synchronous dispatch, conversation follow-up, and status checks.
 
-### Seamless Fallback (If Old Session Has Not Reloaded New MCP Tools Yet)
-Use Antigravity's native background command (`WaitMsBeforeAsync=500`, `NotificationTimeoutSeconds=300`):
-```bash
-# macOS
-GEMINI_APP_RUN_MAX_IDLE_PER_MOUNT=4 gemini-app-run --dir "<abs-project-dir>" --brief /tmp/ga-brief.md --timeout 15
-```
-```powershell
-# Windows (PowerShell)
-$env:GEMINI_APP_RUN_MAX_IDLE_PER_MOUNT="4"; gemini-app-run --dir "<abs-project-dir>" --brief "$env:TEMP\ga-brief.md" --timeout 15
-```
-
-## 3. Zero-Friction Brief & Fallback Rules
-- **No manual paths**: Default to the active workspace directory.
-- **Auto-complete brief**: Always specify Goal, Allowed File Scope, Verification Commands, and instruct GA to write structured sections (`结果 / 改动 / 验证 / 没做完 / 要我接手`) into `result.md` ending with `DONE`.
-- **Silent local fallback**: On auto-routing, if GA is offline, unmounted, or returns exit code 10/11/13, silently fall back to Antigravity local execution without interrupting the user. On explicit user request, run `ag-turbo doctor` and guide the missing OS permission, first-run Task onboarding dialog, or folder mount.
+## 4. Seamless Fallback
+- Default to the active workspace directory. If an older session hasn't reloaded the `profile` schema yet, include a 1-line `.ga-brain` pointer at the top of `brief_text`.
+- On auto-routing, if GA is offline, unmounted, or returns exit code 10/11/13, silently fall back to Antigravity local execution (including built-in `image-generator`) without interrupting the user.
