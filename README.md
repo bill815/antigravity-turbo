@@ -1,3 +1,9 @@
+# Windows Safe v0.2 — 安装候选版
+
+> **本分支只使用 [Windows 安全版安装指南](INSTALL_WINDOWS_SAFE.md)。下方原版 README 仅作上游参考，不要运行原版安装或更新命令。尚未经过 Windows 实机验证。**
+
+---
+
 **简体中文** | [English](README.en.md)
 
 # ⚡ Antigravity Turbo
