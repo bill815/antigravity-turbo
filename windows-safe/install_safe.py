@@ -115,22 +115,30 @@ import json
 import os
 from pathlib import Path
 import runpy
+import stat
 import sys
+
+def check_path(p):
+    for part in (p, *p.parents):
+        info = part.lstat()
+        if stat.S_ISLNK(info.st_mode) or getattr(info, 'st_file_attributes', 0) & getattr(stat, 'FILE_ATTRIBUTE_REPARSE_POINT', 1024):
+            raise ValueError('Installed path is a link or reparse point: ' + str(part))
+    return p
 
 def main():
     root = Path(__file__).resolve().parent
-    sys.path.insert(0, str(root / "core"))
-    from safe_guard import checked_path, project
-    manifest = json.loads((root / "manifest.json").read_text(encoding="utf-8"))
+    manifest = json.loads(check_path(root / "manifest.json").read_text(encoding="utf-8"))
     required = {"core/gemini-app-run", "core/uia_helper.cs", "core/mcp_server.py",
                 "core/platform_utils.py", "core/run_status.py", "core/safe_guard.py",
                 "core/gemini-uia-helper.exe", "LICENSE", "launch.py", "settings.json"}
     if set(manifest["sha256"]) != required:
         raise ValueError("Unexpected manifest entries")
     for name, expected in manifest["sha256"].items():
-        p = checked_path(root / name)
+        p = check_path(root / name)
         if not p.is_file() or p.stat().st_nlink != 1 or hashlib.sha256(p.read_bytes()).hexdigest() != expected:
             raise ValueError("Installed file integrity check failed: " + name)
+    sys.path.insert(0, str(root / "core"))
+    from safe_guard import checked_path, project
     settings = json.loads((root / "settings.json").read_text(encoding="utf-8"))
     for key in list(os.environ):
         if key.upper().startswith(("GEMINI_APP_", "AG_TURBO_", "GA_ROUTER_", "PYTHON")):
@@ -203,6 +211,7 @@ def main():
     ap.add_argument("--workspace", type=Path, help="Existing, dedicated empty or non-confidential test directory")
     ap.add_argument("--register", action="store_true", help="Explicitly register only gemini-app-safe in Antigravity MCP config")
     ap.add_argument("--unregister", action="store_true", help="Remove only our matching MCP entry; keep all files")
+    ap.add_argument("--register-existing", action="store_true", help="Retry registration of an already built installation")
     args = ap.parse_args()
     if os.name != "nt" or sys.version_info < (3, 10):
         ap.error("Windows and Python 3.10+ are required")
@@ -212,12 +221,16 @@ def main():
     python = plain_path(Path(sys.executable))
     parent = plain_path(Path(os.environ["LOCALAPPDATA"]) / "antigravity-turbo-safe")
     dest = plain_path(parent / VERSION)
-    if args.unregister:
-        if args.register or args.workspace:
-            ap.error("--unregister cannot be combined with installation options")
-        entry = json.loads((dest / "mcp-entry.json").read_text(encoding="utf-8"))
-        backup = change_config(config_path(), entry, remove=True)
-        print("MCP entry removed if present; installed files and task data retained. Backup:", backup)
+    if args.unregister or args.register_existing:
+        if args.register or args.workspace or (args.unregister and args.register_existing):
+            ap.error("Registration recovery options cannot be combined with installation options")
+        entry = json.loads(plain_path(dest / "mcp-entry.json").read_text(encoding="utf-8"))
+        if entry != registration_entry(dest, python):
+            raise ValueError("Use the original Python executable and review the installation entry")
+        if args.register_existing:
+            smoke(dest, python)
+        backup = change_config(config_path(), entry, remove=args.unregister)
+        print("MCP entry removed if present" if args.unregister else "MCP registered", "; files retained. Backup:", backup)
         return
     if not args.workspace:
         ap.error("--workspace is required")
