@@ -14,10 +14,10 @@ import subprocess
 import sys
 import tempfile
 
-from build_safe import build, GUARD
+from build_safe import build, COMMIT
 
 NAME = "gemini-app-safe"
-VERSION = "v0.2"
+VERSION = "v0.3"
 HERE = Path(__file__).resolve().parent
 
 def plain_path(raw):
@@ -188,6 +188,53 @@ def compile_helper(dest):
         raise RuntimeError("C# compilation did not produce a helper")
     return exe
 
+# A prebuilt package is trusted only when obtained from a verified build in this
+# repository. The manifest detects corruption, not malicious replacement of
+# both files and manifest. No unsigned arbitrary EXE is accepted by default.
+PAYLOAD_FILES = {
+    "core/gemini-app-run", "core/uia_helper.cs", "core/mcp_server.py",
+    "core/platform_utils.py", "core/run_status.py", "core/safe_guard.py",
+    "core/gemini-uia-helper.exe", "LICENSE",
+}
+
+def read_prebuilt(payload, dest):
+    payload = plain_path(payload)
+    manifest_path = plain_path(payload / "manifest.json")
+    if not manifest_path.is_file() or manifest_path.stat().st_nlink != 1:
+        raise ValueError("Invalid prebuilt manifest")
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"), object_pairs_hook=unique_object)
+    if manifest.get("upstream_commit") != COMMIT or manifest.get("package_version") != VERSION:
+        raise ValueError("Unexpected prebuilt version or upstream commit")
+    hashes = manifest.get("sha256")
+    if not isinstance(hashes, dict) or set(hashes) != PAYLOAD_FILES:
+        raise ValueError("Unexpected prebuilt file list")
+    verified = {}
+    for name, expected in hashes.items():
+        p = plain_path(payload / name)
+        if not p.is_file() or p.stat().st_nlink != 1 or p.stat().st_size > 16 * 1024 * 1024:
+            raise ValueError("Invalid package file: " + name)
+        raw = p.read_bytes()
+        if hashlib.sha256(raw).hexdigest() != expected:
+            raise ValueError("Prebuilt file hash mismatch: " + name)
+        verified[name] = raw
+    if not verified["core/gemini-uia-helper.exe"].startswith(b"MZ"):
+        raise ValueError("Invalid Windows executable")
+    dest.mkdir(parents=True, exist_ok=False)
+    for name, raw in verified.items():
+        p = dest / name
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_bytes(raw)
+    (dest / "manifest.json").write_text(json.dumps(manifest, indent=2), encoding="utf-8")
+
+def configure_candidate(candidate, workspace):
+    (candidate / "launch.py").write_text(LAUNCHER, encoding="utf-8")
+    (candidate / "settings.json").write_text(json.dumps({"workspace":str(workspace)}, ensure_ascii=False, indent=2), encoding="utf-8")
+    manifest_path = candidate / "manifest.json"
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    for name in ("core/gemini-uia-helper.exe", "launch.py", "settings.json"):
+        manifest["sha256"][name] = digest(candidate / name)
+    manifest_path.write_text(json.dumps(manifest, indent=2), encoding="utf-8")
+
 def smoke(dest, python):
     requests = [
         {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05"}},
@@ -210,6 +257,7 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--workspace", type=Path, help="Existing, dedicated empty or non-confidential test directory")
     ap.add_argument("--register", action="store_true", help="Explicitly register only gemini-app-safe in Antigravity MCP config")
+    ap.add_argument("--prebuilt", type=Path, help="Verified extracted CI payload directory; no local C# compilation")
     ap.add_argument("--unregister", action="store_true", help="Remove only our matching MCP entry; keep all files")
     ap.add_argument("--register-existing", action="store_true", help="Retry registration of an already built installation")
     args = ap.parse_args()
@@ -222,7 +270,7 @@ def main():
     parent = plain_path(Path(os.environ["LOCALAPPDATA"]) / "antigravity-turbo-safe")
     dest = plain_path(parent / VERSION)
     if args.unregister or args.register_existing:
-        if args.register or args.workspace or (args.unregister and args.register_existing):
+        if args.register or args.workspace or args.prebuilt or (args.unregister and args.register_existing):
             ap.error("Registration recovery options cannot be combined with installation options")
         entry = json.loads(plain_path(dest / "mcp-entry.json").read_text(encoding="utf-8"))
         if entry != registration_entry(dest, python):
@@ -251,15 +299,13 @@ def main():
     staging = Path(tempfile.mkdtemp(prefix=".stage-", dir=parent))
     candidate = staging / "release"
     try:
-        build(HERE.parent, candidate)
-        compile_helper(candidate)
-        (candidate / "launch.py").write_text(LAUNCHER, encoding="utf-8")
-        (candidate / "settings.json").write_text(json.dumps({"workspace":str(workspace)}, ensure_ascii=False, indent=2), encoding="utf-8")
-        manifest_path = candidate / "manifest.json"
-        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-        for name in ("core/gemini-uia-helper.exe", "launch.py", "settings.json"):
-            manifest["sha256"][name] = digest(candidate / name)
-        manifest_path.write_text(json.dumps(manifest, indent=2), encoding="utf-8")
+        if args.prebuilt is not None:
+            read_prebuilt(args.prebuilt.resolve(), candidate)
+            print("Verified cloud-compiled payload; skipping local compilation")
+        else:
+            build(HERE.parent, candidate)
+            compile_helper(candidate)
+        configure_candidate(candidate, workspace)
         smoke(candidate, python)
         entry = registration_entry(dest, python)
         (candidate / "mcp-entry.json").write_text(json.dumps(entry, ensure_ascii=False, indent=2), encoding="utf-8")
