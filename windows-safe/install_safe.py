@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Windows Safe v0.2 installer. No downloads, no PATH edits, no global AI rules."""
+"""Windows Safe v0.3 installer. No downloads, no PATH edits, no global AI rules."""
 from __future__ import annotations
 
 import argparse
@@ -300,7 +300,7 @@ def main():
     candidate = staging / "release"
     try:
         if args.prebuilt is not None:
-            read_prebuilt(args.prebuilt.resolve(), candidate)
+            read_prebuilt(Path(os.path.abspath(args.prebuilt)), candidate)
             print("Verified cloud-compiled payload; skipping local compilation")
         else:
             build(HERE.parent, candidate)
