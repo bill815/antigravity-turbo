@@ -1,0 +1,40 @@
+name: Windows Safe package
+on:
+  workflow_dispatch:
+  push:
+    branches: [windows-safe]
+    paths:
+      - 'windows-safe/**'
+      - '.github/workflows/windows-safe-build.yml'
+permissions:
+  contents: read
+concurrency:
+  group: windows-safe-build-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  build:
+    runs-on: windows-2022
+    timeout-minutes: 15
+    steps:
+      - name: Checkout exact commit
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Test hardened sources
+        shell: pwsh
+        run: |
+          python --version
+          python windows-safe/test_safe.py
+          if ($LASTEXITCODE -ne 0) { throw "Tests failed" }
+      - name: Compile, smoke-test and package
+        shell: pwsh
+        run: |
+          python windows-safe/package_safe.py --output "$env:RUNNER_TEMP\windows-safe-dist"
+          if ($LASTEXITCODE -ne 0) { throw "Build failed" }
+      - name: Upload verified Windows package
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: antigravity-turbo-windows-safe
+          path: ${{ runner.temp }}/windows-safe-dist/*
+          if-no-files-found: error
+          retention-days: 30
