@@ -9,6 +9,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
+  extractConversation,
   formatStages,
   loadLang,
   mergeStages,
@@ -120,6 +121,9 @@ try {
     resolveSetTitle("✅ 双核分流 | Windows适配", "全新主题", { replace: true }),
     "全新主题",
   );
+  // Real Antigravity GetConversation returns top-level conversation object; also support wrapped { conversation }
+  assert.equal(extractConversation({ id: "c1", annotations: { title: "🔄 A" } }).annotations.title, "🔄 A");
+  assert.equal(extractConversation({ conversation: { id: "c1", annotations: { title: "🔄 B" } } }).annotations.title, "🔄 B");
 
   // 6. End-to-end CLI flow against mock ConversationService HTTP server
   const state = {
@@ -138,12 +142,13 @@ try {
       res.setHeader("Content-Type", "application/json");
       if (req.url?.endsWith("/GetConversation")) {
         const conv = state[payload.conversationId];
-        res.end(JSON.stringify({ conversation: conv }));
+        // Match real Antigravity ConversationService/GetConversation top-level JSON shape
+        res.end(JSON.stringify(conv));
         return;
       }
       if (req.url?.endsWith("/UpdateConversation")) {
         state[payload.conversationId].annotations.title = payload.annotations.title;
-        res.end(JSON.stringify({ conversation: state[payload.conversationId] }));
+        res.end(JSON.stringify(state[payload.conversationId]));
         return;
       }
       if (req.url?.endsWith("/ListConversations")) {

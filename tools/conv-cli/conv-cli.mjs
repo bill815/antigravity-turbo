@@ -168,6 +168,10 @@ export function formatAgo(t, lang = "zh") {
   return `${Math.floor(m / 43200)}个月前`;
 }
 
+export function extractConversation(res) {
+  return res?.conversation || res || {};
+}
+
 function getApiEnv() {
   const { ANTIGRAVITY_LS_ADDRESS: addr, ANTIGRAVITY_CSRF_TOKEN: csrf, ANTIGRAVITY_CONVERSATION_ID: self } = process.env;
   if (!addr || !csrf) {
@@ -258,7 +262,7 @@ async function main() {
     let existingTitle = "";
     if (!replace && splitStages(incoming).length === 1) {
       try {
-        const c = (await callApi("GetConversation", { conversationId: targetId })).conversation;
+        const c = extractConversation(await callApi("GetConversation", { conversationId: targetId }));
         existingTitle = c?.annotations?.title || "";
       } catch {
         existingTitle = "";
@@ -274,7 +278,7 @@ async function main() {
     const targetId = resolveId(id);
     let existingTitle = "";
     try {
-      const c = (await callApi("GetConversation", { conversationId: targetId })).conversation;
+      const c = extractConversation(await callApi("GetConversation", { conversationId: targetId }));
       existingTitle = c?.annotations?.title || "";
     } catch {
       existingTitle = "";
@@ -286,7 +290,7 @@ async function main() {
 
   if (cmd === "status") {
     const [id, status] = args;
-    const c = (await callApi("GetConversation", { conversationId: resolveId(id) })).conversation;
+    const c = extractConversation(await callApi("GetConversation", { conversationId: resolveId(id) }));
     const { name } = parseTitle(c.annotations?.title || c.state?.summary);
     await setTitle(resolveId(id), status, name);
     return;
