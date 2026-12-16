@@ -5,11 +5,13 @@
 // (Tier B) or dual-core scatter-gather (Tier C), while keeping quick Q&A, visual UI,
 // privileged host ops, and high-risk actions on Antigravity (Tier A, silent).
 
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
 const DEFAULT_STATE_DIR =
   process.platform === "win32"
@@ -20,6 +22,148 @@ const POOL_FILE = path.join(STATE_DIR, "conv_pool.json");
 const CONFIG_FILE =
   process.env.GA_ROUTER_CONFIG_FILE ||
   path.join(os.homedir(), ".gemini", "antigravity", "scratch", "ga-router-config.json");
+const UPDATE_CACHE_FILE =
+  process.env.AG_TURBO_UPDATE_CACHE ||
+  path.join(os.homedir(), ".gemini", "antigravity", "scratch", "ag-turbo-update-cache.json");
+const UPDATE_CHECK_INTERVAL_MS = 24 * 60 * 60 * 1000;
+const UPDATE_NOTIFY_INTERVAL_MS = 24 * 60 * 60 * 1000;
+
+function parseSemver(ver) {
+  const m = String(ver || "")
+    .trim()
+    .replace(/^v/i, "")
+    .match(/^(\d+)\.(\d+)\.(\d+)/);
+  return m ? [Number(m[1]), Number(m[2]), Number(m[3])] : null;
+}
+
+export function compareSemver(a, b) {
+  const pa = parseSemver(a);
+  const pb = parseSemver(b);
+  if (!pa || !pb) return 0;
+  for (let i = 0; i < 3; i += 1) {
+    if (pa[i] !== pb[i]) return pa[i] > pb[i] ? 1 : -1;
+  }
+  return 0;
+}
+
+function readLocalTurboVersion() {
+  const candidates = [
+    path.join(__dirname, "VERSION"),
+    path.resolve(__dirname, "..", "..", "VERSION"),
+    path.join(os.homedir(), ".local", "share", "antigravity-turbo", "VERSION"),
+    path.join(process.env.LOCALAPPDATA || "", "antigravity-turbo", "VERSION"),
+  ];
+  for (const p of candidates) {
+    try {
+      if (p && fs.existsSync(p)) {
+        const v = fs.readFileSync(p, "utf8").trim();
+        if (parseSemver(v)) return v;
+      }
+    } catch {
+      // ignore
+    }
+  }
+  return "";
+}
+
+function findUpdateCheckerScript() {
+  const candidates = [
+    path.join(__dirname, "update-check.mjs"),
+    path.resolve(__dirname, "..", "..", "tools", "update-check.mjs"),
+    path.join(os.homedir(), ".local", "share", "antigravity-turbo", "tools", "update-check.mjs"),
+    path.join(process.env.LOCALAPPDATA || "", "antigravity-turbo", "tools", "update-check.mjs"),
+  ];
+  for (const p of candidates) {
+    try {
+      if (p && fs.existsSync(p)) return p;
+    } catch {
+      // ignore
+    }
+  }
+  return "";
+}
+
+export function evaluateUpdateReminder({
+  localVersion,
+  cache,
+  nowMs = Date.now(),
+  notifyIntervalMs = UPDATE_NOTIFY_INTERVAL_MS,
+}) {
+  const latest = String(cache?.latestVersion || "").trim();
+  if (!localVersion || !latest || compareSemver(latest, localVersion) <= 0) {
+    return { shouldNotify: false, notice: "", latestVersion: latest || localVersion };
+  }
+  const lastAt = Number(cache?.lastNotifiedAt || 0);
+  const lastVer = String(cache?.lastNotifiedVersion || "");
+  const cooledDown = nowMs - lastAt >= notifyIntervalMs || compareSemver(latest, lastVer) > 0;
+  if (!cooledDown) {
+    return { shouldNotify: false, notice: "", latestVersion: latest };
+  }
+  return {
+    shouldNotify: true,
+    latestVersion: latest,
+    notice:
+      `[AG-TURBO·新版本提醒] 检测到 Antigravity Turbo 新版本 v${latest}（当前 v${localVersion}）。` +
+      `请在本次回复末尾用 1 句话轻声提醒用户：只需说「帮我更新 Antigravity Turbo 并跑冒烟测试」，即可一键升级、自动走双平台冒烟自检并修复小问题。`,
+  };
+}
+
+function maybeCheckAndBuildUpdateNotice(cacheFile = UPDATE_CACHE_FILE) {
+  if (process.env.AG_TURBO_NO_UPDATE_CHECK === "1") return "";
+  const localVersion = readLocalTurboVersion();
+  if (!localVersion) return "";
+
+  let cache = {};
+  try {
+    if (fs.existsSync(cacheFile)) {
+      cache = JSON.parse(fs.readFileSync(cacheFile, "utf8")) || {};
+    }
+  } catch {
+    cache = {};
+  }
+
+  const now = Date.now();
+  const checkedAt = Number(cache.checkedAt || 0);
+  if (!checkedAt || now - checkedAt >= UPDATE_CHECK_INTERVAL_MS) {
+    const checker = findUpdateCheckerScript();
+    if (checker) {
+      try {
+        const child = spawn(process.execPath, [checker, "--quiet", "--cache", cacheFile], {
+          detached: true,
+          stdio: "ignore",
+          windowsHide: true,
+        });
+        child.unref();
+      } catch {
+        // never block or crash hook on background update check
+      }
+    }
+  }
+
+  const evalRes = evaluateUpdateReminder({ localVersion, cache, nowMs: now });
+  if (!evalRes.shouldNotify) return "";
+
+  try {
+    fs.mkdirSync(path.dirname(cacheFile), { recursive: true });
+    fs.writeFileSync(
+      cacheFile,
+      JSON.stringify(
+        {
+          ...cache,
+          localVersion,
+          lastNotifiedAt: now,
+          lastNotifiedVersion: evalRes.latestVersion,
+        },
+        null,
+        2,
+      ) + "\n",
+      "utf8",
+    );
+  } catch {
+    // ignore
+  }
+  return evalRes.notice;
+}
 
 export function loadRouterConfig(configFile = CONFIG_FILE) {
   let fileCfg = {};
@@ -48,7 +192,7 @@ const RE_FORCE_GA =
   /(?:^|\s)\/(ga|gemini)\b|(丢给\s*(ga|gemini)|派给\s*(ga|gemini|桌面版)|放后台跑|丢后台跑|交给\s*(ga|gemini)|让\s*(ga|gemini)\s*(做|跑|查|写|改|看|帮)|send to ga|offload to ga|run in gemini app|dispatch to gemini)/i;
 
 const RE_META_STATUS =
-  /(双核战报|双核统计|省了多少(额度|token)|gemini\s*(进度|状态)|ga\s*(进度|状态|战报)|会话清单|统计会话状态|我要英文的|切回中文|switch.{0,12}english|switch.{0,12}chinese|dual[- ]?core stats|turbo stats)/i;
+  /(双核战报|双核统计|省了多少(额度|token)|gemini\s*(进度|状态)|ga\s*(进度|状态|战报)|会话清单|统计会话状态|我要英文的|切回中文|更新\s*(antigravity[- ]?turbo|ag[- ]?turbo|双核)|冒烟测试|检查(有没有)?新版|switch.{0,12}english|switch.{0,12}chinese|dual[- ]?core stats|turbo stats|update antigravity[- ]?turbo|smoke test)/i;
 
 const RE_PURE_PRIVILEGED_OR_RISKY =
   /(git\s+push|npm\s+install|pnpm\s+install|pip\s+install|brew\s+install|删库|彻底删除|停服|轮换密钥|修改权限|生产库|正式发布|点发布|drop database|rotate keys|production deploy)/i;
@@ -449,14 +593,24 @@ function main() {
     }
   }
 
+  const updateNotice = RE_SMALL_TALK_ONLY.test(inputText) ? "" : maybeCheckAndBuildUpdateNotice();
+
   const pool = readPoolSnapshot(POOL_FILE);
   if (!pool.exists || pool.total === 0) {
+    if (updateNotice) {
+      process.stdout.write(JSON.stringify({ injectSteps: [{ systemMessage: { systemMessage: updateNotice } }] }));
+      return;
+    }
     process.stdout.write('{"injectSteps":[]}');
     return;
   }
 
   const targetDir = payload.cwd || (Array.isArray(payload.workspacePaths) ? payload.workspacePaths[0] : "") || "";
   if (!matchMountedDir(targetDir, pool.mounts)) {
+    if (updateNotice) {
+      process.stdout.write(JSON.stringify({ injectSteps: [{ systemMessage: { systemMessage: updateNotice } }] }));
+      return;
+    }
     process.stdout.write('{"injectSteps":[]}');
     return;
   }
@@ -474,7 +628,8 @@ function main() {
     highContextTokens: cfg.highContextTokens,
   });
 
-  if (!decision.message) {
+  const finalMessage = [decision.message, updateNotice].filter(Boolean).join("\n");
+  if (!finalMessage) {
     process.stdout.write('{"injectSteps":[]}');
     return;
   }
@@ -485,7 +640,7 @@ function main() {
 
   process.stdout.write(
     JSON.stringify({
-      injectSteps: [{ systemMessage: { systemMessage: decision.message } }],
+      injectSteps: [{ systemMessage: { systemMessage: finalMessage } }],
     }),
   );
 }

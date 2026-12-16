@@ -30,6 +30,8 @@ if (Test-Path (Join-Path $ScriptDir "tools\conv-cli\conv-cli.mjs")) {
 }
 
 $ConvCli = Join-Path $BaseDir "tools\conv-cli\conv-cli.mjs"
+$SmokePy = Join-Path $BaseDir "tools\smoke_test.py"
+$UpdateCheck = Join-Path $BaseDir "tools\update-check.mjs"
 $DoctorPs1 = Join-Path $BaseDir "doctor.ps1"
 $GaCli = Join-Path $BaseDir "core\gemini-app-run"
 $ScratchDir = Join-Path $HomeDir ".gemini\antigravity\scratch"
@@ -50,6 +52,95 @@ switch ($Command.ToLowerInvariant()) {
     if ($RestArgs) { $dArgs += $RestArgs }
     & powershell @dArgs
     exit $LASTEXITCODE
+  }
+  "smoke" {
+    $sArgs = @($SmokePy, "--base-dir", $BaseDir)
+    if ($env:AG_TURBO_TEST_HOME) { $sArgs += @("--home", $env:AG_TURBO_TEST_HOME) }
+    if ($RestArgs) {
+      foreach ($a in $RestArgs) {
+        if ($a -eq "-Live") { $sArgs += "--live" }
+        elseif ($a -eq "-Fix") { $sArgs += "--fix" }
+        elseif ($a -eq "-Json") { $sArgs += "--json" }
+        elseif ($a -eq "-Dir") { $sArgs += "--dir" }
+        else { $sArgs += $a }
+      }
+    }
+    & $PythonExe @sArgs
+    exit $LASTEXITCODE
+  }
+  { $_ -in @("version", "check-update") } {
+    $verFile = Join-Path $BaseDir "VERSION"
+    $ver = if (Test-Path $verFile) { (Get-Content $verFile -Raw -Encoding UTF8).Trim() } else { "unknown" }
+    if ($Command.ToLowerInvariant() -eq "version" -and (-not $RestArgs -or $RestArgs.Count -eq 0)) {
+      Write-Host "Antigravity Turbo v$ver"
+    }
+    $uArgs = @($UpdateCheck, "--local-dir", $BaseDir)
+    if ($RestArgs) { $uArgs += $RestArgs }
+    & node @uArgs
+    exit $LASTEXITCODE
+  }
+  "update" {
+    $runLive = $false
+    $runSmoke = $true
+    $targetDir = ""
+    for ($i = 0; $i -lt $RestArgs.Count; $i++) {
+      $a = $RestArgs[$i]
+      if ($a -eq "--live" -or $a -eq "-Live") { $runLive = $true }
+      elseif ($a -eq "--no-smoke" -or $a -eq "-NoSmoke") { $runSmoke = $false }
+      elseif (($a -eq "--dir" -or $a -eq "-Dir") -and $i + 1 -lt $RestArgs.Count) {
+        $targetDir = $RestArgs[$i + 1]; $i++
+      }
+    }
+    $metaFile = Join-Path $BaseDir "install-meta.json"
+    $repoDir = Join-Path $LocalApp "antigravity-turbo-src"
+    if (Test-Path $metaFile) {
+      try {
+        $meta = Get-Content $metaFile -Raw -Encoding UTF8 | ConvertFrom-Json
+        if ($meta.repoDir -and (Test-Path (Join-Path $meta.repoDir ".git"))) {
+          $repoDir = $meta.repoDir
+        }
+      } catch {}
+    }
+    Write-Host "Updating Antigravity Turbo (repo: $repoDir) ..." -ForegroundColor Cyan
+    if (Test-Path (Join-Path $repoDir ".git")) {
+      & git -C $repoDir pull --ff-only
+      if ($LASTEXITCODE -ne 0) {
+        Write-Error "git pull --ff-only failed (local changes?). Inspect `git -C `"$repoDir`" status` or ask Antigravity to resolve."
+        exit 1
+      }
+    } else {
+      & git clone https://github.com/keepliu28/antigravity-turbo.git $repoDir
+      if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+    }
+    $curLang = "zh"
+    $convCfg = Join-Path $ScratchDir "conv-cli-config.json"
+    if (Test-Path $convCfg) {
+      try {
+        $cObj = Get-Content $convCfg -Raw -Encoding UTF8 | ConvertFrom-Json
+        if ($cObj.lang -in @("zh", "en")) { $curLang = $cObj.lang }
+      } catch {}
+    }
+    $curMode = "aggressive"
+    if (Test-Path $RouterCfg) {
+      try {
+        $rObj = Get-Content $RouterCfg -Raw -Encoding UTF8 | ConvertFrom-Json
+        if ($rObj.mode -in @("aggressive", "balanced", "off")) { $curMode = $rObj.mode }
+      } catch {}
+    }
+    & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $repoDir "install.ps1") -Lang $curLang -Mode $curMode
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+    if ($runSmoke) {
+      Write-Host ""
+      Write-Host "Running post-update smoke test & self-healing check ..." -ForegroundColor Cyan
+      $sArgs = @((Join-Path $TurboHome "tools\smoke_test.py"), "--base-dir", $TurboHome, "--fix")
+      if ($runLive) { $sArgs += "--live" }
+      if ($targetDir) { $sArgs += @("--dir", $targetDir) }
+      & $PythonExe @sArgs
+      if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+    }
+    Write-Host ""
+    Write-Host "Update complete! Restart Antigravity completely so new MCP tools & hooks take effect." -ForegroundColor Green
+    exit 0
   }
   { $_ -in @("lang", "list", "set", "stage", "append", "add", "status", "dump") } {
     if ($env:AG_TURBO_TEST_HOME) {
@@ -221,6 +312,9 @@ Antigravity Turbo (Windows) — 反重力 × Gemini Desktop App 双核涡轮增�
 
 常用命令 / Commands:
   ag-turbo doctor [--json] [--open-settings]   全面体检 Windows 环境与 Gemini UIA 状态
+  ag-turbo smoke [--fix] [--live] [--json]     跨平台冒烟自检与自动修复（--live 真机端到端校验）
+  ag-turbo update [--live] [--no-smoke]        拉取最新版本、无损重装并自动跑冒烟测试
+  ag-turbo check-update [--json]               检测 GitHub 是否有新版本
   ag-turbo stats [--days 7]                    打印双核省流战报卡片
   ag-turbo mode [aggressive|balanced|off]      查看/切换自动分流灵敏度（秒生效）
   ag-turbo lang [zh|en]                        查看/切换左侧会话栏中英文模式

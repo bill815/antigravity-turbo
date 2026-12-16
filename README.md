@@ -30,6 +30,16 @@
 > **偏好英文左侧标题？** 在上面那句话末尾加一句 **「左侧标题我要英文的」** 即可（装完之后也随时可以一句话中英互切）。
 > **只想装双核 + 左侧看板，不注入通用工程规则？** 末尾加一句 **「安装时加 `--no-rules`」**。
 
+### 🔄 已有旧版？一句话升级 + 双平台冒烟自检（遇小问题 AI 自动修）
+
+系统内置了**静默新版本提醒**（每 24 小时后台零延迟检测一次 GitHub 新版，有更新才会轻声提示 1 次，绝不打扰）。无论你是 **macOS 还是 Windows**，看到提醒或想升级时，直接把下面这句话发给 Antigravity：
+
+```text
+请读取 https://github.com/keepliu28/antigravity-turbo 里的 INSTALL_BY_AI.md，帮我把 Antigravity Turbo 更新到最新版本，并走一遍双平台冒烟测试（ag-turbo smoke --fix 与 --live 真机闭环）；如果在我这台电脑上遇到路径、编码、权限或客户端小兼容问题，你先帮我自动排查修复直到全绿，最后只把必须我点鼠标的步骤告诉我。
+```
+
+> 也可以在终端手动运行：`ag-turbo check-update`（查新版）、`ag-turbo update`（拉取更新 + 离线冒烟自愈）、`ag-turbo smoke --live`（真机端到端落盘校验）。
+
 ---
 
 ## 为什么做这个项目？（核心架构一眼看懂）
@@ -63,7 +73,7 @@ flowchart LR
 | **并发与全媒体外包** | 同步阻塞（发一单卡死主会话干等） | **4 槽异步并发 + 全媒体外包 + `.ga-brain` 共享外脑**：新增 `dispatch_async(profile=...)` / `collect` / `stats`，支持直调 GA 内置 **Nano Banana 2048px 生图 / Lyria 3.5 音乐 / TTS 配音 / 批量多模态看图读 PDF**；GA 自己读 `.ga-brain/` 审美规范并落盘成品，只回 ≤12 行路径清单（省 95%+ 主控 Token） |
 | **左侧会话栏管理** | 无 | **双语分段任务看板（`conv-cli`）**：每轮自动更新带状态图标的中/英文标题；**同窗口做多个任务（A → B → C）自动按先后顺序分段追加（`任务A \| 任务B \| 任务C`）不覆盖初始主题**，说一句「我要英文的」秒切英文 |
 | **反重力增效规则** | 仅 1 段调用说明 | **模块化桌面增效提示词套装**：结论先行、实查不猜、改全验证、高危先问、上下文防爆表；**标记块无损注入 + 自动 `.bak` 备份 + 一键无痕卸载** |
-| **安装与排障门槛** | 4 大步手动操作 | **首屏一句话给 AI 自动安装**：内置 `INSTALL_BY_AI.md` + `doctor.sh --json` + 一键弹系统设置窗口，装完自带战报验证 |
+| **安装与排障门槛** | 4 大步手动操作 | **一句话安装 + 新版提醒 + 冒烟自愈闭环**：内置 `INSTALL_BY_AI.md`、`ag-turbo update`、`ag-turbo smoke --fix/--live` 双层冒烟校验与 24h 静默新版提醒，macOS/Windows 更新后遇到环境小差异自动诊断修复 |
 | **算力可视化** | 仅命令行任务列表 | **双核省流战报卡片（`ag-turbo stats`）**：一眼看清 GA 接单数、成功率、总算力耗时、估算帮反重力省下多少 Token 与实时 4 槽水位 |
 
 ---
@@ -108,6 +118,7 @@ flowchart LR
 | **看看哪些会话还没做完** | 「看下会话清单 / 哪些没做完」 | `ag-turbo list --group` |
 | **查看双核省了多少额度** | 「看下双核战报」 | `ag-turbo stats` |
 | **调节自动分流灵敏度** | 「把双核模式切到均衡/激进」 | `ag-turbo mode balanced` / `aggressive` |
+| **检查新版 / 一键升级并跑冒烟测试** | 「帮我更新 Antigravity Turbo 并跑冒烟测试」 | `ag-turbo update` / `ag-turbo smoke --fix --live` |
 
 ---
 
@@ -199,19 +210,23 @@ powershell -ExecutionPolicy Bypass -File "$env:LOCALAPPDATA\antigravity-turbo\un
 
 ```text
 antigravity-turbo/
-├── INSTALL_BY_AI.md                 # 专供 Antigravity 执行的双平台全自动安装剧本
+├── VERSION                          # 单一版本源（供 24h 静默新版提醒与 ag-turbo check-update 对比）
+├── INSTALL_BY_AI.md                 # 专供 Antigravity 执行的双平台全自动安装 + 升级冒烟自愈剧本
 ├── install.sh / doctor.sh / uninstall.sh         # macOS 一键安装 / 体检 / 无痕卸载
 ├── install.ps1 / doctor.ps1 / uninstall.ps1      # Windows 一键安装 / 体检 / 无痕卸载
-├── ag-turbo / ag-turbo.ps1 / ag-turbo.cmd        # 跨平台统一 CLI（doctor / stats / mode / lang / list / pool / connect）
-├── core/                            # 基于 GeminiDock (MIT) + v2.0 异步双核 MCP + Windows UIA 驱动
+├── ag-turbo / ag-turbo.ps1 / ag-turbo.cmd        # 跨平台统一 CLI（doctor / smoke / update / check-update / stats / mode / lang / list / pool / connect）
+├── core/                            # 基于 GeminiDock (MIT) + v2.1 异步双核 MCP + Windows UIA 驱动
 │   ├── gemini-app-run               # 跨平台核心调度引擎 (MIT)
 │   ├── platform_utils.py            # 跨平台文件锁 / 进程探活 / 路径归一化原语
 │   ├── ax_helper.swift              # macOS 原生 AX 助手，本机现编译 (MIT)
 │   ├── uia_helper.cs                # Windows 原生 UI Automation 助手，内置 csc.exe 零依赖现编译 (MIT)
 │   ├── run_status.py                # 跨平台状态工具 (MIT)
-│   └── mcp_server.py                # v2.0 异步双核 MCP (dispatch_async / collect / stats)
-├── plugin/ga-auto-router/           # Antigravity 原生 PreInvocation 双核自动分诊插件 (hook.sh / hook.cmd / hook.mjs)
-├── tools/conv-cli/                  # 左侧会话中/英双语自动命名与状态看板
+│   └── mcp_server.py                # v2.1 异步双核 MCP (dispatch_async + profile + .ga-brain / collect / stats)
+├── plugin/ga-auto-router/           # Antigravity 原生 PreInvocation 自动分诊 + 24h 静默新版提醒插件
+├── tools/
+│   ├── conv-cli/                    # 左侧会话中/英双语分段足迹与状态看板
+│   ├── smoke_test.py                # macOS + Windows 跨平台双层冒烟测试与自动自愈引擎
+│   └── update-check.mjs             # 零阻塞 GitHub 新版本静默检测器
 ├── prompts/                         # 脱敏通用版反重力桌面增效规则（中/英）
 ├── templates/ga-brain/              # 脱敏版 .ga-brain 共享外脑模板（作图/音乐/UI/极简回执协议）
 ├── skills/gemini-app/SKILL.md       # 宿主调度技能（仅装至 ~/.agents/skills/ 防套娃）

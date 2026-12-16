@@ -195,6 +195,19 @@ print("SANDBOX INSTALL & IDEMPOTENCY PASSED!")
   if ($modeOut -notmatch "balanced") { throw "ag-turbo mode balanced failed: $modeOut" }
   $statsOut = (& (Join-Path $TmpHome ".local\bin\ag-turbo.cmd") stats) -join "`n"
   if ($statsOut -notmatch "Antigravity Turbo") { throw "ag-turbo stats failed: $statsOut" }
+  $updOut = (& (Join-Path $TmpHome ".local\bin\ag-turbo.cmd") check-update --offline --json) -join "`n"
+  if ($updOut -notmatch '"local_version"') { throw "ag-turbo check-update failed: $updOut" }
+
+  # Intentionally inject anti-recursion bad dir & empty workspace to verify smoke --fix self-healing
+  New-Item -ItemType Directory -Force -Path (Join-Path $TmpHome ".gemini\config\skills\gemini-app") | Out-Null
+  $DemoWs = Join-Path $TmpHome "demo-ws"
+  New-Item -ItemType Directory -Force -Path $DemoWs | Out-Null
+  $smokeOut = (& (Join-Path $TmpHome ".local\bin\ag-turbo.cmd") smoke --fix --skip-compile --json --dir $DemoWs) -join "`n"
+  $smokeObj = $smokeOut | ConvertFrom-Json
+  if (-not $smokeObj.ok) { throw "ag-turbo smoke --fix failed: $smokeOut" }
+  if (Test-Path (Join-Path $TmpHome ".gemini\config\skills\gemini-app")) { throw "smoke --fix did not remove bad anti-recursion dir" }
+  if (-not (Test-Path (Join-Path $DemoWs ".ga-brain\PROTOCOL.md"))) { throw "smoke --fix did not seed .ga-brain/PROTOCOL.md" }
+  Write-Host "SANDBOX SMOKE & SELF-HEAL PASSED!" -ForegroundColor Green
   Remove-Item Env:AG_TURBO_TEST_HOME, Env:AG_TURBO_HOME -ErrorAction SilentlyContinue
 
   # Verify hook.cmd fail-open JSON output

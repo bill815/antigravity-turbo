@@ -36,10 +36,11 @@ TS="$(date +%Y%m%d-%H%M%S)"
 
 echo "⚡ 开始安装 Antigravity Turbo → $TURBO_HOME"
 
-mkdir -p "$TURBO_HOME"/{core,plugin/ga-auto-router,tools/conv-cli,prompts,skills/gemini-app} \
+mkdir -p "$TURBO_HOME"/{core,plugin/ga-auto-router,tools/conv-cli,prompts,skills/gemini-app,templates/ga-brain} \
          "$BIN_DIR" "$CONFIG_DIR/plugins" "$PLUGIN_DIR" "$SKILL_DIR" "$SCRATCH_DIR"
 
-# 1. 复制核心引擎与工具
+# 1. 复制核心引擎、模板与冒烟/更新工具
+cp "$SCRIPT_DIR/VERSION" "$TURBO_HOME/VERSION"
 cp "$SCRIPT_DIR/core/gemini-app-run" "$TURBO_HOME/core/gemini-app-run"
 cp "$SCRIPT_DIR/core/ax_helper.swift" "$TURBO_HOME/core/ax_helper.swift"
 cp "$SCRIPT_DIR/core/platform_utils.py" "$TURBO_HOME/core/platform_utils.py"
@@ -49,13 +50,19 @@ cp "$SCRIPT_DIR/ag-turbo" "$TURBO_HOME/ag-turbo"
 cp "$SCRIPT_DIR/doctor.sh" "$TURBO_HOME/doctor.sh"
 cp "$SCRIPT_DIR/uninstall.sh" "$TURBO_HOME/uninstall.sh"
 cp "$SCRIPT_DIR/tools/conv-cli/conv-cli.mjs" "$TURBO_HOME/tools/conv-cli/conv-cli.mjs"
+cp "$SCRIPT_DIR/tools/smoke_test.py" "$TURBO_HOME/tools/smoke_test.py"
+cp "$SCRIPT_DIR/tools/update-check.mjs" "$TURBO_HOME/tools/update-check.mjs"
 cp "$SCRIPT_DIR/prompts/"*.md "$TURBO_HOME/prompts/"
+if [ -d "$SCRIPT_DIR/templates/ga-brain" ]; then
+  cp "$SCRIPT_DIR/templates/ga-brain/"*.md "$TURBO_HOME/templates/ga-brain/"
+fi
 cp "$SCRIPT_DIR/skills/gemini-app/SKILL.md" "$TURBO_HOME/skills/gemini-app/SKILL.md"
 cp "$SCRIPT_DIR/skills/gemini-app/SKILL.md" "$SKILL_DIR/SKILL.md"
 
 chmod +x "$TURBO_HOME/core/gemini-app-run" "$TURBO_HOME/core/mcp_server.py" \
          "$TURBO_HOME/ag-turbo" "$TURBO_HOME/doctor.sh" "$TURBO_HOME/uninstall.sh" \
-         "$TURBO_HOME/tools/conv-cli/conv-cli.mjs"
+         "$TURBO_HOME/tools/conv-cli/conv-cli.mjs" "$TURBO_HOME/tools/smoke_test.py" \
+         "$TURBO_HOME/tools/update-check.mjs"
 
 # 2. 本机编译 gemini-ax-helper（免 Gatekeeper 隔离弹窗）
 if [ "$SKIP_COMPILE" -eq 0 ]; then
@@ -77,12 +84,29 @@ ln -sf "$TURBO_HOME/ag-turbo" "$BIN_DIR/ag-turbo"
 ln -sf "$TURBO_HOME/core/gemini-app-run" "$BIN_DIR/gemini-app-run"
 ln -sf "$TURBO_HOME/core/gemini-app-run" "$BIN_DIR/geminidock"
 
-# 4. 安装 ga-auto-router PreInvocation 插件
+# 4. 安装 ga-auto-router PreInvocation 插件（附带 VERSION 与静默更新检查脚本）
 cp "$SCRIPT_DIR/plugin/ga-auto-router/plugin.json" "$PLUGIN_DIR/plugin.json"
 cp "$SCRIPT_DIR/plugin/ga-auto-router/hooks.json" "$PLUGIN_DIR/hooks.json"
 cp "$SCRIPT_DIR/plugin/ga-auto-router/hook.sh" "$PLUGIN_DIR/hook.sh"
 cp "$SCRIPT_DIR/plugin/ga-auto-router/hook.mjs" "$PLUGIN_DIR/hook.mjs"
-chmod +x "$PLUGIN_DIR/hook.sh" "$PLUGIN_DIR/hook.mjs"
+cp "$SCRIPT_DIR/VERSION" "$PLUGIN_DIR/VERSION"
+cp "$SCRIPT_DIR/tools/update-check.mjs" "$PLUGIN_DIR/update-check.mjs"
+chmod +x "$PLUGIN_DIR/hook.sh" "$PLUGIN_DIR/hook.mjs" "$PLUGIN_DIR/update-check.mjs"
+
+# 记录安装来源元数据（供 ag-turbo update 自动定位本地仓库）
+python3 - "$TURBO_HOME/install-meta.json" "$SCRIPT_DIR" "$TURBO_HOME/VERSION" <<'PY'
+import datetime, json, sys
+from pathlib import Path
+meta_path = Path(sys.argv[1])
+src_dir = Path(sys.argv[2]).resolve()
+ver = Path(sys.argv[3]).read_text(encoding="utf-8").strip() if Path(sys.argv[3]).is_file() else "unknown"
+data = {
+    "version": ver,
+    "repoDir": str(src_dir) if (src_dir / ".git").exists() else "",
+    "installedAt": datetime.datetime.now().isoformat(timespec="seconds"),
+}
+meta_path.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+PY
 
 # 5. 初始化双核路由器与双语会话偏好（仅在尚未配置时写入默认值）
 python3 - "$SCRATCH_DIR" "$ROUTER_MODE" "$SIDEBAR_LANG" <<'PY'
@@ -197,4 +221,6 @@ echo "🎉 Antigravity Turbo 自动化部分安装完成！"
 if [ "$TARGET_HOME" = "$HOME" ]; then
   echo ""
   bash "$TURBO_HOME/doctor.sh" || true
+  echo ""
+  python3 "$TURBO_HOME/tools/smoke_test.py" || true
 fi

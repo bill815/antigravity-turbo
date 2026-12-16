@@ -174,7 +174,28 @@ elif not uia_ready:
         "detail": "点击任务栏里的 Gemini 图标打开主界面，确认输入框与「任务」按钮可见。",
     })
 
+ver_file = base_dir / "VERSION"
+local_version = ver_file.read_text(encoding="utf-8").strip() if ver_file.is_file() else "unknown"
+update_cache_path = home_dir / ".gemini" / "antigravity" / "scratch" / "ag-turbo-update-cache.json"
+latest_version = local_version
+update_available = False
+if update_cache_path.is_file():
+    try:
+        uc = json.loads(update_cache_path.read_text(encoding="utf-8"))
+        cand = str(uc.get("latestVersion") or "").strip()
+        def _sv(v):
+            parts = [int(x) for x in v.lstrip("vV").split(".")[:3] if x.isdigit()]
+            return tuple(parts + [0] * (3 - len(parts))) if parts else (0, 0, 0)
+        if cand and _sv(cand) > _sv(local_version):
+            latest_version = cand
+            update_available = True
+    except Exception:
+        pass
+
 report = {
+    "version": local_version,
+    "latest_version": latest_version,
+    "update_available": update_available,
     "platform": "windows",
     "ready": len(manual_steps) == 0 and mcp_ok and plugin_dir.is_dir() and plugin_enabled and helper_bin.is_file(),
     "checks": {
@@ -217,7 +238,9 @@ if json_mode:
 
 c = report["checks"]
 mark = lambda ok: "[OK]" if ok else "[!!]"
-print("=== Antigravity Turbo Windows 环境体检 ===")
+print(f"=== Antigravity Turbo v{local_version} Windows 环境体检 ===")
+if update_available:
+    print(f"[UPDATE] 发现新版本 v{latest_version}（运行 `ag-turbo update` 或对 Antigravity 说「帮我更新并跑冒烟测试」一键升级自愈）")
 print(f"{mark(True)} 系统环境: {c['os']} | Python {c['python_version']}")
 print(f"{mark(c['node_installed'])} Node.js | {mark(c['csc_available'])} 内置 .NET csc.exe | {mark(c['helper_compiled'])} gemini-uia-helper.exe")
 print(f"{mark(c['gemini_app_installed'])} Gemini 桌面端已安装 | {mark(c['gemini_app_running'])} 运行中 | {mark(c['uia_ready'])} UIA 控件树就绪 | {mark(c['composer_ready'])} 输入框就绪")

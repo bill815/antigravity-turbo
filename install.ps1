@@ -66,6 +66,7 @@ $Dirs = @(
   (Join-Path $TurboHome "tools\conv-cli"),
   (Join-Path $TurboHome "prompts"),
   (Join-Path $TurboHome "skills\gemini-app"),
+  (Join-Path $TurboHome "templates\ga-brain"),
   $BinDir,
   (Join-Path $ConfigDir "plugins"),
   $PluginDir,
@@ -76,7 +77,8 @@ foreach ($d in $Dirs) {
   New-Item -ItemType Directory -Force -Path $d | Out-Null
 }
 
-# 1. Copy core engine, scripts, tools, prompts, skills
+# 1. Copy core engine, scripts, tools, templates, prompts, skills
+Copy-Item -Force (Join-Path $ScriptDir "VERSION") (Join-Path $TurboHome "VERSION")
 Copy-Item -Force (Join-Path $ScriptDir "core\gemini-app-run") (Join-Path $TurboHome "core\gemini-app-run")
 Copy-Item -Force (Join-Path $ScriptDir "core\uia_helper.cs") (Join-Path $TurboHome "core\uia_helper.cs")
 Copy-Item -Force (Join-Path $ScriptDir "core\platform_utils.py") (Join-Path $TurboHome "core\platform_utils.py")
@@ -88,7 +90,12 @@ Copy-Item -Force (Join-Path $ScriptDir "gemini-app-run.cmd") (Join-Path $TurboHo
 Copy-Item -Force (Join-Path $ScriptDir "doctor.ps1") (Join-Path $TurboHome "doctor.ps1")
 Copy-Item -Force (Join-Path $ScriptDir "uninstall.ps1") (Join-Path $TurboHome "uninstall.ps1")
 Copy-Item -Force (Join-Path $ScriptDir "tools\conv-cli\conv-cli.mjs") (Join-Path $TurboHome "tools\conv-cli\conv-cli.mjs")
+Copy-Item -Force (Join-Path $ScriptDir "tools\smoke_test.py") (Join-Path $TurboHome "tools\smoke_test.py")
+Copy-Item -Force (Join-Path $ScriptDir "tools\update-check.mjs") (Join-Path $TurboHome "tools\update-check.mjs")
 Copy-Item -Force (Join-Path $ScriptDir "prompts\*.md") (Join-Path $TurboHome "prompts\")
+if (Test-Path (Join-Path $ScriptDir "templates\ga-brain")) {
+  Copy-Item -Force (Join-Path $ScriptDir "templates\ga-brain\*.md") (Join-Path $TurboHome "templates\ga-brain\")
+}
 Copy-Item -Force (Join-Path $ScriptDir "skills\gemini-app\SKILL.md") (Join-Path $TurboHome "skills\gemini-app\SKILL.md")
 Copy-Item -Force (Join-Path $ScriptDir "skills\gemini-app\SKILL.md") (Join-Path $SkillDir "SKILL.md")
 
@@ -130,10 +137,22 @@ $GaRunShim = "@echo off`r`n`"$PythonExe`" `"$TurboHome\core\gemini-app-run`" %*`
 [System.IO.File]::WriteAllText((Join-Path $BinDir "gemini-app-run.cmd"), $GaRunShim, [System.Text.UTF8Encoding]::new($false))
 [System.IO.File]::WriteAllText((Join-Path $BinDir "geminidock.cmd"), $GaRunShim, [System.Text.UTF8Encoding]::new($false))
 
-# 4. Install ga-auto-router PreInvocation plugin (Windows cmd /c hook.cmd entry)
+# 4. Install ga-auto-router PreInvocation plugin (Windows cmd /c hook.cmd entry + VERSION + update-check.mjs)
 Copy-Item -Force (Join-Path $ScriptDir "plugin\ga-auto-router\plugin.json") (Join-Path $PluginDir "plugin.json")
 Copy-Item -Force (Join-Path $ScriptDir "plugin\ga-auto-router\hook.cmd") (Join-Path $PluginDir "hook.cmd")
 Copy-Item -Force (Join-Path $ScriptDir "plugin\ga-auto-router\hook.mjs") (Join-Path $PluginDir "hook.mjs")
+Copy-Item -Force (Join-Path $ScriptDir "VERSION") (Join-Path $PluginDir "VERSION")
+Copy-Item -Force (Join-Path $ScriptDir "tools\update-check.mjs") (Join-Path $PluginDir "update-check.mjs")
+
+# Save install metadata for `ag-turbo update`
+$VerText = (Get-Content (Join-Path $TurboHome "VERSION") -Raw -Encoding UTF8).Trim()
+$RepoDirMeta = if (Test-Path (Join-Path $ScriptDir ".git")) { $ScriptDir } else { "" }
+$MetaObj = @{
+  version = $VerText
+  repoDir = $RepoDirMeta
+  installedAt = (Get-Date -Format "yyyy-MM-ddTHH:mm:ss")
+} | ConvertTo-Json -Depth 3
+[System.IO.File]::WriteAllText((Join-Path $TurboHome "install-meta.json"), $MetaObj + "`n", [System.Text.UTF8Encoding]::new($false))
 $WinHooksJson = @'
 {
   "ga-auto-router": {
@@ -294,4 +313,6 @@ Write-Host ""
 Write-Host "Antigravity Turbo Windows installation complete!" -ForegroundColor Green
 if (-not $IsSandbox) {
   & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $TurboHome "doctor.ps1")
+  Write-Host ""
+  & $PythonExe (Join-Path $TurboHome "tools\smoke_test.py")
 }

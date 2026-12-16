@@ -26,9 +26,10 @@
   - **A 档（留反重力前台直通）**：30 秒内秒回的问答/1–3 文件微调、必须带本机登录态的浏览器操作（存草稿留页/登录/截屏）、宿主机特权命令（`install`/`git push`/`gh`/启服务/外发）、高危不可逆操作，以及用户口语指定「你直接做 / 别用GA」。
   - **B 档（自动甩 GA 后台）**：Nano Banana 生图/信息图、Lyria BGM/TTS/2D 视频、批量看图/PDF/录屏、联网比价/溯源/竞品调研、短句报错/503/不通/查日志定位根因、跨目录审计/重构/补单测与独立干净盲验；会话超过 6 万 Token 时中等体量读写也自动外包 GA。
   - **C 档（双核并行 Scatter-Gather）**：内容长文/视频/PPT 流水线、多版 UI 原型打擂台、「调研 + 前端看板」复合大任务——第 0 秒拆 1~3 路通过 `dispatch_async(dir, profile, heavy=...)` 并发甩进 GA，**反重力 0 阻塞**在前台定调、预览、存草稿与验收，完成后 `collect` 合流交付。
-- **零负担交互与战报**：
+- **零负担交互、战报与自愈更新**：
   - 免贴路径（默认当前工作区）、免记 ID、一行播报分工；GA 未运行或目录未挂载时静默回退反重力本地执行；
-  - 用户说「看下双核战报 / GA 省了多少额度」时，调用 `stats` 或运行 `ag-turbo stats` 展示战报；说「切换双核模式」时运行 `ag-turbo mode <aggressive|balanced|off>`。
+  - 用户说「看下双核战报 / GA 省了多少额度」时，调用 `stats` 或运行 `ag-turbo stats` 展示战报；说「切换双核模式」时运行 `ag-turbo mode <aggressive|balanced|off>`；
+  - 收到 `[AG-TURBO·新版本提醒]` 时在回复末尾用 1 句话轻声提醒用户；当用户说「帮我更新 Antigravity Turbo / 跑冒烟测试 / 检查有没有新版」时，执行 `ag-turbo update --no-smoke` → `ag-turbo smoke --fix --json`（若有 macOS/Windows 路径、编码或配置小问题直接当场修复直至全绿）→ 在 Gemini App 在线时补跑 `ag-turbo smoke --live --json` 验证真机落盘。
 
 ## 5. 左侧会话自动命名、分段足迹与双语任务看板（支持一句切英文）
 - **每轮交付前自动更新左侧标题（免问、静默执行）**：回复用户前先按当前语言偏好（默认中文；可运行 `ag-turbo lang` 查询）更新左侧状态与标题：

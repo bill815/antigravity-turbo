@@ -27,6 +27,16 @@ Please read INSTALL_BY_AI.md from https://github.com/keepliu28/antigravity-turbo
 
 > **🪟 Windows Beginner Visual Guide**: Check **[docs/WINDOWS_SETUP.md](docs/WINDOWS_SETUP.md)** for a step-by-step illustrated Windows walkthrough with annotated screenshots.
 
+### 🔄 Already Installed? One-Sentence Update + Self-Healing Smoke Test
+
+Antigravity Turbo includes a **non-blocking 24-hour update check** (silent background refresh, gentle reminder at most once per day) and a **two-layer cross-platform smoke test (`ag-turbo smoke --fix` / `--live`)**. Whenever a new release lands on macOS or Windows, paste this into Antigravity:
+
+```text
+Please read INSTALL_BY_AI.md from https://github.com/keepliu28/antigravity-turbo, update Antigravity Turbo to the latest version, and run the cross-platform smoke tests (`ag-turbo smoke --fix` and `--live`). If any minor macOS or Windows environment quirk pops up (paths, UTF-8 encoding, native helper compile, or config), diagnose and fix it locally until everything passes, and only ask me if a manual click is required.
+```
+
+> CLI equivalents: `ag-turbo check-update`, `ag-turbo update`, `ag-turbo smoke --fix`, `ag-turbo smoke --live`.
+
 ---
 
 ## Architecture: Foreground CPU × Background 4-Slot GPU Pool
@@ -53,7 +63,7 @@ flowchart LR
 | **Concurrency & All-Media** | Synchronous blocking wait | **Non-Blocking 4-Slot Async MCP v2.1 + All-Media Offload + `.ga-brain` Shared Taste Brain**: offload **Nano Banana 2048px images, Lyria 3.5 music/BGM, TTS voiceover, and batch image/PDF/video inspection** to Gemini App's separate quota; GA reads `.ga-brain/` directly and returns ≤12-line manifest receipts (>95% AGY token savings) |
 | **Sidebar Organization** | None | **Bilingual Multi-Stage Kanban (`conv-cli`)**: automatic status icons + chronological stage breadcrumbs (`Task A \| Task B \| Task C`) so switching tasks mid-chat never wipes earlier topics; switch EN/ZH in one sentence |
 | **Antigravity Rules** | Minimal dispatch snippet | **Modular Curated Boost Rules** injected inside fenced markers (never overwrites your rules, automatic `.bak` backups) |
-| **Onboarding UX** | 4 manual terminal steps | **One-Sentence AI Installer** (`INSTALL_BY_AI.md` + `doctor.sh --json` + auto-open macOS settings) |
+| **Onboarding & Updates** | 4 manual terminal steps | **One-Sentence AI Installer + Silent Update Reminder + Self-Healing Smoke Test**: `INSTALL_BY_AI.md`, 24h non-blocking version alerts, `ag-turbo update`, and `ag-turbo smoke --fix/--live` to auto-diagnose & fix macOS/Windows quirks |
 | **Telemetry** | Raw task log | **Dual-Core Savings Card (`ag-turbo stats`)**: completed GA jobs, compute minutes, estimated Antigravity tokens saved |
 
 ---

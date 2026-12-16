@@ -119,10 +119,19 @@ assert not (h / ".gemini/config/skills/gemini-app").exists(), "Anti-recursion vi
 print("SANDBOX INSTALL & IDEMPOTENCY PASSED!")
 PY
 
-# 验证 ag-turbo CLI 在沙盒中正常切换语言与模式
+# 验证 ag-turbo CLI 在沙盒中正常切换语言、模式、版本检查与冒烟自愈
 HOME="$TMP_HOME" "$TMP_HOME/.local/bin/ag-turbo" lang en | grep -q "en (English)"
 HOME="$TMP_HOME" "$TMP_HOME/.local/bin/ag-turbo" mode balanced | grep -q "balanced"
 HOME="$TMP_HOME" "$TMP_HOME/.local/bin/ag-turbo" stats | grep -q "Antigravity Turbo"
+HOME="$TMP_HOME" "$TMP_HOME/.local/bin/ag-turbo" check-update --offline --json | grep -q '"local_version"'
+
+# 故意制造防套娃冲突目录 + 缺失 .ga-brain，验证 ag-turbo smoke --fix 自动自愈
+mkdir -p "$TMP_HOME/.gemini/config/skills/gemini-app" "$TMP_HOME/demo-ws"
+HOME="$TMP_HOME" AG_TURBO_HOME="$TMP_HOME/.local/share/antigravity-turbo" \
+  "$TMP_HOME/.local/bin/ag-turbo" smoke --fix --skip-compile --json --home "$TMP_HOME" --dir "$TMP_HOME/demo-ws" \
+  | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["ok"] is True, d; assert len(d["applied_fixes"]) >= 2, d; print("SANDBOX SMOKE & SELF-HEAL PASSED!")'
+test ! -d "$TMP_HOME/.gemini/config/skills/gemini-app"
+test -f "$TMP_HOME/demo-ws/.ga-brain/PROTOCOL.md"
 
 # 无痕卸载并验证原用户数据 100% 完好
 bash "$REPO_DIR/uninstall.sh" --home "$TMP_HOME" >/dev/null

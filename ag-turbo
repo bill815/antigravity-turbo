@@ -2,6 +2,9 @@
 # ag-turbo: Antigravity Turbo 统一控制总入口
 # 用法:
 #   ag-turbo doctor [--json] [--open-settings]   环境与权限体检
+#   ag-turbo smoke [--fix] [--live] [--json]     跨平台冒烟测试与自愈（--live 实测 GA 端到端落盘）
+#   ag-turbo update [--live] [--no-smoke]        拉取最新版、重装并自动跑冒烟体检
+#   ag-turbo version | check-update [--json]     查看当前版本并检测 GitHub 新版
 #   ag-turbo stats [--days N]                    打印双核省流战报卡片
 #   ag-turbo mode [aggressive|balanced|off]      查看/切换 GA 自动分流油门
 #   ag-turbo lang [zh|en]                        查看/切换左侧会话标题语言（中/英）
@@ -29,6 +32,8 @@ else
 fi
 
 CONV_CLI="$BASE_DIR/tools/conv-cli/conv-cli.mjs"
+SMOKE_PY="$BASE_DIR/tools/smoke_test.py"
+UPDATE_CHECK="$BASE_DIR/tools/update-check.mjs"
 DOCTOR_SH="$BASE_DIR/doctor.sh"
 GA_CLI="$BASE_DIR/core/gemini-app-run"
 ROUTER_CFG="${GA_ROUTER_CONFIG_FILE:-$HOME_DIR/.gemini/antigravity/scratch/ga-router-config.json}"
@@ -41,6 +46,91 @@ shift || true
 case "$cmd" in
   doctor)
     exec bash "$DOCTOR_SH" "$@"
+    ;;
+  smoke)
+    exec python3 "$SMOKE_PY" --base-dir "$BASE_DIR" "$@"
+    ;;
+  version|check-update)
+    if [ "$cmd" = "version" ] && [ "$#" -eq 0 ]; then
+      ver="unknown"
+      [ -f "$BASE_DIR/VERSION" ] && ver="$(cat "$BASE_DIR/VERSION" | tr -d '[:space:]')"
+      echo "Antigravity Turbo v$ver"
+      node "$UPDATE_CHECK" --local-dir "$BASE_DIR" || true
+      exit 0
+    fi
+    exec node "$UPDATE_CHECK" --local-dir "$BASE_DIR" "$@"
+    ;;
+  update)
+    RUN_LIVE=0
+    RUN_SMOKE=1
+    TARGET_DIR=""
+    while [ "$#" -gt 0 ]; do
+      case "$1" in
+        --live) RUN_LIVE=1; shift ;;
+        --no-smoke) RUN_SMOKE=0; shift ;;
+        --dir) TARGET_DIR="${2:-}"; shift 2 ;;
+        *) shift ;;
+      esac
+    done
+    # 定位本地源码仓（优先 install-meta.json 记录，其次 ~/.local/src/antigravity-turbo）
+    REPO_DIR="$(python3 - "$BASE_DIR/install-meta.json" "$HOME_DIR/.local/src/antigravity-turbo" <<'PY'
+import json, sys
+from pathlib import Path
+meta = Path(sys.argv[1])
+fallback = Path(sys.argv[2])
+if meta.is_file():
+    try:
+        d = json.loads(meta.read_text(encoding="utf-8")).get("repoDir", "")
+        if d and (Path(d) / ".git").exists():
+            print(d)
+            sys.exit(0)
+    except Exception:
+        pass
+print(str(fallback))
+PY
+)"
+    echo "🔄 正在更新 Antigravity Turbo（仓库: $REPO_DIR）..."
+    if [ -d "$REPO_DIR/.git" ]; then
+      if ! git -C "$REPO_DIR" pull --ff-only; then
+        echo "⚠️  git pull --ff-only 失败（可能存在本地改动）。请先检查 git -C \"$REPO_DIR\" status 或让 Antigravity 帮你处理冲突。" >&2
+        exit 1
+      fi
+    else
+      mkdir -p "$(dirname "$REPO_DIR")"
+      git clone https://github.com/keepliu28/antigravity-turbo.git "$REPO_DIR"
+    fi
+    # 保留用户原有的 lang 与 mode 偏好
+    CUR_LANG="$(python3 - "$HOME_DIR/.gemini/antigravity/scratch/conv-cli-config.json" <<'PY'
+import json, sys
+from pathlib import Path
+p = Path(sys.argv[1])
+try:
+    print(json.loads(p.read_text(encoding="utf-8")).get("lang", "zh"))
+except Exception:
+    print("zh")
+PY
+)"
+    CUR_MODE="$(python3 - "$ROUTER_CFG" <<'PY'
+import json, sys
+from pathlib import Path
+p = Path(sys.argv[1])
+try:
+    print(json.loads(p.read_text(encoding="utf-8")).get("mode", "aggressive"))
+except Exception:
+    print("aggressive")
+PY
+)"
+    bash "$REPO_DIR/install.sh" --lang "$CUR_LANG" --mode "$CUR_MODE"
+    if [ "$RUN_SMOKE" -eq 1 ]; then
+      echo ""
+      echo "🧪 正在执行升级后冒烟自检与自愈..."
+      SMOKE_ARGS=(--base-dir "$TURBO_HOME" --fix)
+      [ "$RUN_LIVE" -eq 1 ] && SMOKE_ARGS+=(--live)
+      [ -n "$TARGET_DIR" ] && SMOKE_ARGS+=(--dir "$TARGET_DIR")
+      python3 "$TURBO_HOME/tools/smoke_test.py" "${SMOKE_ARGS[@]}"
+    fi
+    echo ""
+    echo "✅ 更新完成！若本次升级包含 MCP 工具或插件变更，请按 Cmd+Q 完全退出并重新打开 Antigravity 使其生效。"
     ;;
   lang|list|set|stage|append|add|status|dump)
     exec node "$CONV_CLI" "$cmd" "$@"
@@ -220,6 +310,9 @@ PY
 
 常用命令 / Commands:
   ag-turbo doctor [--json] [--open-settings]   全面体检环境与 macOS 权限
+  ag-turbo smoke [--fix] [--live] [--json]     跨平台冒烟自检与自动修复（--live 真机端到端校验）
+  ag-turbo update [--live] [--no-smoke]        拉取最新版本、无损重装并自动跑冒烟测试
+  ag-turbo check-update [--json]               检测 GitHub 是否有新版本
   ag-turbo stats [--days 7]                    打印双核省流战报卡片
   ag-turbo mode [aggressive|balanced|off]      查看/切换自动分流灵敏度（秒生效）
   ag-turbo lang [zh|en]                        查看/切换左侧会话栏中英文模式

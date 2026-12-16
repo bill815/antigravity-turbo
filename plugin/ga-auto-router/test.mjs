@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import assert from "node:assert/strict";
-import { decideRoute, matchMountedDir } from "./hook.mjs";
+import { compareSemver, decideRoute, evaluateUpdateReminder, matchMountedDir } from "./hook.mjs";
 
 const MOCK_POOL = { exists: true, total: 4, idle: 4, busy: 0, mounts: ["/Users/demo/workspace"] };
 const CWD = "/Users/demo/workspace/my-app";
@@ -112,5 +112,34 @@ assert.equal(matchMountedDir("E:\\Code", ["e:\\code\\"]), "e:\\code\\");
 assert.equal(matchMountedDir("E:\\Code\\sub\\proj", ["E:\\"]), "E:\\");
 assert.equal(matchMountedDir("D:\\Other\\proj", ["E:\\Code"]), "");
 assert.equal(matchMountedDir("E:\\Any\\Proj", ["*"]), "*");
+
+// 9. Update/smoke prompts stay Tier A (Antigravity foreground) + semver reminder cooldown
+for (const text of ["帮我更新 Antigravity Turbo 并跑冒烟测试", "检查有没有新版本", "update antigravity-turbo and run smoke test"]) {
+  const res = decideRoute({ inputText: text, cwd: CWD, pool: MOCK_POOL, appRunning: true });
+  assert.equal(res.route, "A", `Expected A for "${text}", got ${res.route}`);
+}
+assert.equal(compareSemver("2.2.0", "2.1.9"), 1);
+assert.equal(compareSemver("2.2.0", "2.2.0"), 0);
+assert.equal(compareSemver("2.1.0", "2.2.0"), -1);
+
+const now = 1_700_000_000_000;
+assert.equal(evaluateUpdateReminder({ localVersion: "2.2.0", cache: { latestVersion: "2.2.0" }, nowMs: now }).shouldNotify, false);
+const notify1 = evaluateUpdateReminder({ localVersion: "2.1.0", cache: { latestVersion: "2.2.0" }, nowMs: now });
+assert.equal(notify1.shouldNotify, true);
+assert.ok(notify1.notice.includes("v2.2.0"));
+// Cooldown suppresses within 24h for same version
+const notify2 = evaluateUpdateReminder({
+  localVersion: "2.1.0",
+  cache: { latestVersion: "2.2.0", lastNotifiedAt: now - 3600_000, lastNotifiedVersion: "2.2.0" },
+  nowMs: now,
+});
+assert.equal(notify2.shouldNotify, false);
+// Newer version breaks cooldown immediately
+const notify3 = evaluateUpdateReminder({
+  localVersion: "2.1.0",
+  cache: { latestVersion: "2.3.0", lastNotifiedAt: now - 3600_000, lastNotifiedVersion: "2.2.0" },
+  nowMs: now,
+});
+assert.equal(notify3.shouldNotify, true);
 
 console.log("ALL PORTABLE GA-AUTO-ROUTER TESTS PASSED!");

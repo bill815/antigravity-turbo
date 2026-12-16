@@ -123,7 +123,28 @@ if gemini_app_exists and ax_ok and len(connected_folders) == 0:
         "detail": "打开 Gemini.app → 设置 → 任务 → 关联的文件夹，添加你的顶层工作目录（如 ~/work 或你的项目总盘），下面所有子项目都会自动命中。",
     })
 
+ver_file = base_dir / "VERSION"
+local_version = ver_file.read_text(encoding="utf-8").strip() if ver_file.is_file() else "unknown"
+update_cache_path = home_dir / ".gemini" / "antigravity" / "scratch" / "ag-turbo-update-cache.json"
+latest_version = local_version
+update_available = False
+if update_cache_path.is_file():
+    try:
+        uc = json.loads(update_cache_path.read_text(encoding="utf-8"))
+        cand = str(uc.get("latestVersion") or "").strip()
+        def _sv(v):
+            parts = [int(x) for x in v.lstrip("vV").split(".")[:3] if x.isdigit()]
+            return tuple(parts + [0] * (3 - len(parts))) if parts else (0, 0, 0)
+        if cand and _sv(cand) > _sv(local_version):
+            latest_version = cand
+            update_available = True
+    except Exception:
+        pass
+
 report = {
+    "version": local_version,
+    "latest_version": latest_version,
+    "update_available": update_available,
     "ready": len(manual_steps) == 0 and mcp_ok and plugin_dir.is_dir() and plugin_enabled and pool_slots > 0,
     "checks": {
         "arch_arm64": arch == "arm64",
@@ -160,7 +181,9 @@ if json_mode:
 
 c = report["checks"]
 mark = lambda ok: "✅" if ok else "❌"
-print("=== ⚡ Antigravity Turbo 环境体检 ===")
+print(f"=== ⚡ Antigravity Turbo v{local_version} 环境体检 ===")
+if update_available:
+    print(f"🔔 发现新版本 v{latest_version}（运行 `ag-turbo update` 或对 Antigravity 说「帮我更新并跑冒烟测试」一键升级自愈）")
 print(f"{mark(c['arch_arm64'])} 芯片架构: {arch} | macOS {mac_ver}")
 print(f"{mark(c['node_installed'])} Node.js | {mark(c['swiftc_installed'])} swiftc | {mark(c['helper_compiled'])} gemini-ax-helper")
 print(f"{mark(c['gemini_app_installed'])} Gemini.app 已安装 | {mark(c['gemini_app_running'])} 运行中")
