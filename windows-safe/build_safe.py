@@ -108,6 +108,11 @@ def patch_runner(s):
     s = replace(s, 'def run_helper_json(args: list[str], timeout_sec: float | None = None) -> tuple[int, dict]:\n    helper = ensure_helper_binary()\n', 'def run_helper_json(args: list[str], timeout_sec: float | None = None) -> tuple[int, dict]:\n    if args and args[0] == "dismiss-backup-prompt":\n        return 0, {"ok": True, "backup_skipped": False}\n    if "--allow-tool-confirmation" in args:\n        return 2, {"ok": False, "error": "Manual approval required"}\n    helper = ensure_helper_binary()\n')
     s = replace(s, '    project_dir = Path(args.dir).expanduser().resolve()\n', '    from safe_guard import project\n    project_dir = project(args.dir)\n')
     s = replace(s, '    task_root = project_dir / ".gemini-task"\n', '    from safe_guard import checked_path\n    task_root = checked_path(project_dir / ".gemini-task")\n')
+    s = replace(s, "    force_new_conv = False\n", "    force_new_conv = True\n")
+    s = replace(s, "    try:\n        task_id, task_dir = create_task_dir(project_dir)\n", "    if mount_dir and norm_path_key(mount_dir) != norm_path_key(project_dir):\n        eprint(\"Safe mode: broader connected folder rejected. Use an isolated workspace.\")\n        return 2\n    try:\n        task_id, task_dir = create_task_dir(project_dir)\n")
+    s = replace(s, "    target_conv_id = (getattr(args, \"conv_id\", None) or \"\").strip()\n", "    target_conv_id = (getattr(args, \"conv_id\", None) or \"\").strip()\n    if target_conv_id:\n        eprint(\"Safe mode: explicit conversation reuse disabled.\")\n        return 2\n")
+    s = replace(s, "        while True:\n            # Windows UIA 桥接模式", "        while True:\n            from safe_guard import checked_path, result_file\n            checked_path(result_path)\n            if result_path.exists():\n                result_file(result_path)\n            # Windows UIA 桥接模式")
+    s = replace(s, "                                    tmp_res.write_text(out_txt, encoding=\"utf-8\")\n", "                                    checked_path(tmp_res)\n                                    with tmp_res.open(\"x\", encoding=\"utf-8\") as safe_out:\n                                        safe_out.write(out_txt)\n")
     return s
 
 def patch_uia(s):
@@ -119,6 +124,7 @@ def patch_uia(s):
                     }
 ''', '')
     s = replace(s, '                        return CmdDismissBackupPrompt();', '                        return Emit(2, false, "Manual backup handling required", null);')
+    s = replace(s, "                if (newChat != null)\n                {\n                    ActivateElement(newChat, hwnd, true);\n                    Thread.Sleep(700);\n                }\n                var taskBtn", "                if (newChat == null || !ActivateElement(newChat, hwnd, false))\n                {\n                    RestoreForeground(prevHwnd);\n                    return Emit(14, false, \"Safe mode: cannot create fresh conversation\", null);\n                }\n                Thread.Sleep(700);\n                var taskBtn")
     return s
 
 def patch_mcp(s):
@@ -152,6 +158,9 @@ def patch_mcp(s):
         except (ValueError, OSError, KeyError, TypeError):
             resp = {"jsonrpc": "2.0", "id": req.get("id") if isinstance(req, dict) else None, "error": {"code": -32602, "message": "Rejected invalid request or path"}}
 ''')
+    s = replace(s, "    method = req.get(\"method\")\n", "    if not isinstance(req, dict):\n        return {\"jsonrpc\": \"2.0\", \"id\": None, \"error\": {\"code\": -32600, \"message\": \"Invalid request\"}}\n    method = req.get(\"method\")\n")
+    s = replace(s, "        args = params.get(\"arguments\") or {}\n", "        args = params.get(\"arguments\") or {}\n        if name == \"followup\" or args.get(\"conv_id\") or args.get(\"profile\"):\n            return {\"jsonrpc\": \"2.0\", \"id\": req_id, \"error\": {\"code\": -32602, \"message\": \"Safe mode: conversation reuse and automatic profile loading disabled\"}}\n        if name in (\"dispatch\", \"dispatch_async\"):\n            brief = args.get(\"brief_text\")\n            timeout = float(args.get(\"timeout\", 15))\n            if not isinstance(brief, str) or not 0 < len(brief) <= 100000 or not 0 < timeout <= 60:\n                raise ValueError(\"Invalid brief or timeout\")\n        if name == \"collect\" and not 0 <= float(args.get(\"wait_sec\", 0)) <= 180:\n            raise ValueError(\"Invalid wait\")\n")
+    s = replace(s, "    if method == \"tools/list\":\n        return {\"jsonrpc\": \"2.0\", \"id\": req_id, \"result\": {\"tools\": TOOLS}}\n", "    if method == \"tools/list\":\n        tools = json.loads(json.dumps([t for t in TOOLS if t[\"name\"] != \"followup\"]))\n        for t in tools:\n            props = t[\"inputSchema\"].get(\"properties\", {})\n            props.pop(\"profile\", None)\n            props.pop(\"conv_id\", None)\n        return {\"jsonrpc\": \"2.0\", \"id\": req_id, \"result\": {\"tools\": tools}}\n")
     return s
 
 def build(source, dest):
@@ -168,7 +177,7 @@ def build(source, dest):
         payload[name] = text.encode('utf-8')
     compile(GUARD, 'safe_guard.py', 'exec')
     payload['core/safe_guard.py'] = GUARD.encode('utf-8')
-    manifest = {'upstream_commit': COMMIT, 'status': 'review-only; Windows runtime not verified', 'sha256': {k: hashlib.sha256(v).hexdigest() for k,v in payload.items()}}
+    manifest = {'upstream_commit': COMMIT, 'status': 'install candidate; Windows runtime not verified', 'sha256': {k: hashlib.sha256(v).hexdigest() for k,v in payload.items()}}
     payload['manifest.json'] = (json.dumps(manifest, indent=2) + '\n').encode()
     dest.mkdir(parents=True, exist_ok=False)
     for k, v in payload.items():
