@@ -51,7 +51,7 @@ flowchart LR
 | :--- | :--- | :--- |
 | **Invocation** | Manual `/ga` or explicit request | **Zero-Slash `PreInvocation` Auto-Router** aware of mounts, live free slots, workload class, and >60k context pressure |
 | **Concurrency** | Synchronous blocking wait | **Non-Blocking 4-Slot Async MCP (`dispatch_async` / `collect` / `stats`)** with automatic `[重]` heavy-think tier |
-| **Sidebar Organization** | None | **Bilingual Sidebar Kanban (`conv-cli`)**: automatic status icons + concise titles, switchable between EN/ZH in one sentence |
+| **Sidebar Organization** | None | **Bilingual Multi-Stage Kanban (`conv-cli`)**: automatic status icons + chronological stage breadcrumbs (`Task A \| Task B \| Task C`) so switching tasks mid-chat never wipes earlier topics; switch EN/ZH in one sentence |
 | **Antigravity Rules** | Minimal dispatch snippet | **Modular Curated Boost Rules** injected inside fenced markers (never overwrites your rules, automatic `.bak` backups) |
 | **Onboarding UX** | 4 manual terminal steps | **One-Sentence AI Installer** (`INSTALL_BY_AI.md` + `doctor.sh --json` + auto-open macOS settings) |
 | **Telemetry** | Raw task log | **Dual-Core Savings Card (`ag-turbo stats`)**: completed GA jobs, compute minutes, estimated Antigravity tokens saved |
@@ -70,8 +70,10 @@ flowchart LR
 ## Bilingual Sidebar Task Kanban
 
 Every turn automatically updates Antigravity's left sidebar with a status icon and concise summary:
-- **English**: `🔄 Refactor auth middleware`, `✅ Add dual-core tests`, `⏸️ Explore mobile UI`
-- **Chinese**: `🔄 重构登录鉴权模块`, `✅ 补齐双核并发测试`, `⏸️ 调研移动端适配`
+- **Single-topic chats**: `🔄 Refactor auth middleware`, `✅ Add dual-core tests`, `⏸️ Explore mobile UI`
+- **Multi-task chats (chronological breadcrumbs — never lose Task A!)**: When you jump from Task A to Task B and Task C inside the same window, `ag-turbo stage` appends short stage names in order with ` | ` (and guards against accidental overwrites, pinning Stage 1 if a marathon chat exceeds 6 stages):
+  - **English**: `✅ Dual-core | Win support | Stage titles`
+  - **Chinese**: `✅ 双核分流 | Windows适配 | 侧栏分段总结`
 - Switch anytime by saying **"Switch sidebar titles to English"** / **"切回中文"**, or run `ag-turbo lang en|zh`.
 
 ---

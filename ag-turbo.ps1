@@ -51,7 +51,7 @@ switch ($Command.ToLowerInvariant()) {
     & powershell @dArgs
     exit $LASTEXITCODE
   }
-  { $_ -in @("lang", "list", "set", "status", "dump") } {
+  { $_ -in @("lang", "list", "set", "stage", "append", "add", "status", "dump") } {
     if ($env:AG_TURBO_TEST_HOME) {
       $env:AG_TURBO_CONV_CONFIG = Join-Path $ScratchDir "conv-cli-config.json"
     }
@@ -225,7 +225,8 @@ Antigravity Turbo (Windows) — 反重力 × Gemini Desktop App 双核涡轮增�
   ag-turbo mode [aggressive|balanced|off]      查看/切换自动分流灵敏度（秒生效）
   ag-turbo lang [zh|en]                        查看/切换左侧会话栏中英文模式
   ag-turbo list [--group] [--all]              查看左侧全部会话状态与统计
-  ag-turbo set <id|self> <status> <title>      更新会话状态图标与标题
+  ag-turbo set <id|self> <status> <title>      更新会话状态与标题（多阶段默认防误覆盖）
+  ag-turbo stage <id|self> <status> <stage>    同窗口切新任务时追加阶段简称（A | B | C）
   ag-turbo connect [工作目录]                   登记顶层工作目录供自动分流与槽位复用
   ag-turbo pool [4] [--dir <工作目录>]          查看或预热 GA 后台并发槽位池
 "@

@@ -27,11 +27,11 @@
   - 优先用 `gemini-app` MCP 的 `dispatch_async` / `collect` / `stats`（旧会话未刷新工具时改用后台命令跑 `gemini-app-run`，同样 0 阻塞）；GA 未运行或目录未挂载时静默回退反重力本地执行；
   - 用户说「看下双核战报 / GA 省了多少额度」时，调用 `stats` 或运行 `ag-turbo stats` 展示战报；说「切换双核模式」时运行 `ag-turbo mode <aggressive|balanced|off>`。
 
-## 5. 左侧会话自动命名与双语任务看板（支持一句切英文）
-- **每轮交付前自动更新左侧标题（免问、静默执行）**：回复用户前先按当前语言偏好（默认中文；可运行 `ag-turbo lang` 查询）执行：
-  `ag-turbo set self <状态> <简明标题>`
+## 5. 左侧会话自动命名、分段足迹与双语任务看板（支持一句切英文）
+- **每轮交付前自动更新左侧标题（免问、静默执行）**：回复用户前先按当前语言偏好（默认中文；可运行 `ag-turbo lang` 查询）更新左侧状态与标题：
   - 状态仅限：`进行中`（`in_progress` → 🔄）/ `已完成`（`done` → ✅）/ `搁置`（`paused` → ⏸️）/ `放弃`（`dropped` → ❌）/ `待定`（`pending` → ❔）。
-  - 中文模式用 4~12 字概括任务（如 `重构登录鉴权模块`）；英文模式用 2~6 词概括（如 `Refactor auth middleware`）。
-- **一句话中英瞬切**：用户说「我要英文的 / 左侧标题改英文 / Switch to English」时，立刻运行 `ag-turbo lang en` 并把当前会话标题改为英文（如用户希望把旧会话也翻成英文，可跑 `ag-turbo dump` 批量改名）；说「切回中文」则运行 `ag-turbo lang zh`。
+  - **单任务窗口**：首次命名或微调当前单一任务时运行 `ag-turbo set self <状态> <简明标题>`（中文 4~12 字，英文 2~6 词）；仅状态变化时运行 `ag-turbo status self <状态>`。
+  - **同窗口切换多任务（分段足迹，严禁覆盖丢失前序任务！）**：若同一窗口内从任务 A 切换到任务 B、C，**绝不直接用最新任务覆盖掉初始主题**——请运行 `ag-turbo stage self <状态> <新任务简称>`（或在顺手压缩冗长前序段时用 `ag-turbo set self <状态> "<任务A简称> | <任务B简称>"`），按**从前到后**顺序以 ` | ` 隔开，每段保持 3~6 个中文字 / 2~3 个英文词（例：`🔄 双核分流 | Windows适配 | 侧栏分段总结` / `🔄 Dual-core | Win support | Stage titles`）。`conv-cli` 内置防误覆盖与超 6 阶段保留首任务折叠护栏（仅在明确要整体重置标题时加 `--replace`）。
+- **一句话中英瞬切**：用户说「我要英文的 / 左侧标题改英文 / Switch to English」时，立刻运行 `ag-turbo lang en` 并把当前会话标题（保留各阶段分段）改为英文（如用户希望把旧会话也翻成英文，可跑 `ag-turbo dump` 批量改名）；说「切回中文」则运行 `ag-turbo lang zh`。
 - **查看任务清单**：用户说「看下会话清单 / 哪些没做完 / List tasks」时，运行 `ag-turbo list --group` 并汇报各状态统计。
 - 只读子代理或隔离 Worker 不执行本条，避免改乱父会话标题。

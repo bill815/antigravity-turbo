@@ -22,9 +22,10 @@
   - **Tier C (Dual-Core Scatter-Gather)**: Composite tasks (e.g., research + dashboard UI, backend refactor + frontend polish). Immediately fire 1–3 async GA jobs via `dispatch_async` (`heavy=true` for architecture/research/debugging), stay non-blocking on Antigravity to build UI/scaffolding/tests, then `collect` and verify.
 - **Zero-friction UX**: Default to the current workspace directory, emit a single status line when offloading, gracefully fall back to local execution if GA is offline/unmounted, and run `stats` / `ag-turbo stats` when asked for dual-core savings.
 
-## 5. Bilingual Sidebar Task Kanban (Chinese / English Switchable)
+## 5. Bilingual Sidebar Task Kanban with Multi-Stage Breadcrumbs
 - Before replying, update the current sidebar title using the active language (`ag-turbo lang`, default `en` if installed with `--lang en`, otherwise `zh`):
-  `ag-turbo set self <status> <concise-title>`
   - Allowed statuses: `in_progress` (🔄), `done` (✅), `paused` (⏸️), `dropped` (❌), `pending` (❔).
-- If the user says "Switch to English" / "我要英文的", run `ag-turbo lang en` and update the current title in English; if "Switch to Chinese" / "切回中文", run `ag-turbo lang zh`.
+  - **Single-topic thread**: Run `ag-turbo set self <status> <concise-title>` (or `ag-turbo status self <status>` when only the status changed).
+  - **Multi-task thread (chronological breadcrumbs — never wipe earlier topics!)**: When the user shifts from Task A to Task B/C in the same window, run `ag-turbo stage self <status> <short-stage-name>` (or `ag-turbo set self <status> "<Stage A> | <Stage B>"` when tightening earlier wording). Keep stages ordered oldest-to-newest separated by ` | `, each 2–3 English words / 3–6 Chinese chars (e.g., `🔄 Dual-core | Win support | Stage titles`). `conv-cli` guards multi-stage threads against accidental single-stage overwrites and pins Stage 1 when >6 stages accumulate (pass `--replace` only for an intentional full reset).
+- If the user says "Switch to English" / "我要英文的", run `ag-turbo lang en` and translate the current title (preserving all stages) into English; if "Switch to Chinese" / "切回中文", run `ag-turbo lang zh`.
 - When asked for open tasks or session stats, run `ag-turbo list --group`. Subagents skip this rule.

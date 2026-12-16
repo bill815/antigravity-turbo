@@ -1,11 +1,12 @@
 #!/usr/bin/env node
-// conv-cli: Antigravity 左侧会话自动命名与双语状态看板（中文 / English 一键切换）
+// conv-cli: Antigravity 左侧会话自动命名、分段足迹与双语状态看板（中文 / English 一键切换）
 // 用法 / Usage:
-//   conv-cli lang [zh|en]                   查看或切换左侧标题与清单语言（默认 zh）
-//   conv-cli set <id|self> <status> <title> 设置状态图标与标题（兼容中英文状态词）
-//   conv-cli status <id|self> <status>      只改状态图标，保留原标题
-//   conv-cli list [--all] [--group]         按最近更新时间列出全部会话与状态统计
-//   conv-cli dump                           导出 JSON（id、title、first、run、updated），供批量整理/翻译
+//   conv-cli lang [zh|en]                                查看或切换左侧标题与清单语言（默认 zh）
+//   conv-cli set <id|self> <status> [--replace] <title>  设置状态与标题（多阶段会话默认保留前序阶段，防误覆盖）
+//   conv-cli stage <id|self> <status> <stage-title>      同窗口切换新任务时按先后顺序追加阶段简称（别名: append / add）
+//   conv-cli status <id|self> <status>                   只改状态图标，完整保留全部阶段标题
+//   conv-cli list [--all] [--group]                      按最近更新时间列出全部会话与状态统计
+//   conv-cli dump                                        导出 JSON（id、title、stages、first、run、updated）
 // 需在 Antigravity 终端内运行（依赖 ANTIGRAVITY_LS_ADDRESS / ANTIGRAVITY_CSRF_TOKEN）。
 
 import fs from "node:fs";
@@ -16,6 +17,11 @@ import { pathToFileURL } from "node:url";
 const CONFIG_PATH =
   process.env.AG_TURBO_CONV_CONFIG ||
   path.join(os.homedir(), ".gemini", "antigravity", "scratch", "conv-cli-config.json");
+
+export const STAGE_SEPARATOR = " | ";
+export const MAX_STAGES = 6;
+const ELLIPSIS = "…";
+const STAGE_SPLIT_RE = /\s*[|｜→]\s*|\s+\/\s+/;
 
 export const CANONICAL_STATUSES = [
   { key: "in_progress", icon: "🔄", zh: "进行中", en: "In Progress", aliases: ["进行中", "in_progress", "in-progress", "doing", "active", "running", "wip"] },
@@ -58,10 +64,91 @@ export function resolveStatus(input) {
   return CANONICAL_STATUSES.find((item) => item.aliases.some((a) => a.toLowerCase() === s)) || null;
 }
 
+export function splitStages(raw = "") {
+  const parts = String(raw || "")
+    .split(STAGE_SPLIT_RE)
+    .map((s) => s.trim())
+    .filter(Boolean);
+  const out = [];
+  const seen = new Set();
+  for (const p of parts) {
+    if (p === ELLIPSIS || p === "...") {
+      if (!out.includes(ELLIPSIS)) out.push(ELLIPSIS);
+      continue;
+    }
+    const key = p.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(p);
+  }
+  return out;
+}
+
+export function mergeStages(existingStages = [], incomingStages = [], maxStages = MAX_STAGES) {
+  const limit = Math.max(3, Number(maxStages) || MAX_STAGES);
+  let hadEllipsis = false;
+  const real = [];
+  const seen = new Set();
+
+  for (const s of [...existingStages, ...incomingStages]) {
+    const clean = String(s || "").trim();
+    if (!clean) continue;
+    if (clean === ELLIPSIS || clean === "...") {
+      hadEllipsis = true;
+      continue;
+    }
+    const key = clean.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    real.push(clean);
+  }
+
+  if (real.length === 0) return [];
+  if (real.length > limit || (hadEllipsis && real.length >= 3)) {
+    const tailCount = Math.max(1, limit - 2);
+    const tail = real.slice(1).slice(-tailCount);
+    return [real[0], ELLIPSIS, ...tail];
+  }
+  return real;
+}
+
+export function formatStages(stages = [], maxStages = MAX_STAGES) {
+  return mergeStages([], stages, maxStages).join(STAGE_SEPARATOR);
+}
+
 export function parseTitle(title = "") {
-  const hit = CANONICAL_STATUSES.find((item) => title.startsWith(item.icon));
-  if (hit) return { status: hit, icon: hit.icon, name: title.slice(hit.icon.length).trim() };
-  return { status: null, icon: null, name: title.trim() };
+  const raw = String(title || "");
+  const hit = CANONICAL_STATUSES.find((item) => raw.startsWith(item.icon));
+  if (hit) {
+    const name = raw.slice(hit.icon.length).trim();
+    return { status: hit, icon: hit.icon, name, stages: splitStages(name) };
+  }
+  const name = raw.trim();
+  return { status: null, icon: null, name, stages: splitStages(name) };
+}
+
+export function resolveStageTitle(existingTitle, incomingName, options = {}) {
+  const maxStages = options.maxStages ?? MAX_STAGES;
+  const incomingStages = splitStages(incomingName);
+  if (incomingStages.length === 0) throw new Error("Stage title cannot be empty");
+  const existing = parseTitle(existingTitle || "");
+  const merged = mergeStages(existing.stages, incomingStages, maxStages);
+  return merged.join(STAGE_SEPARATOR);
+}
+
+export function resolveSetTitle(existingTitle, incomingName, options = {}) {
+  const { replace = false, maxStages = MAX_STAGES } = options;
+  const incomingStages = splitStages(incomingName);
+  if (incomingStages.length === 0) throw new Error("Title cannot be empty");
+  if (replace || incomingStages.length > 1) {
+    return formatStages(incomingStages, maxStages);
+  }
+  const existing = parseTitle(existingTitle || "");
+  // 防误覆盖护栏：若当前会话已积累多个阶段，单段 set 默认追加保留前序阶段，避免丢失初始任务 A
+  if (existing.status && existing.stages.length >= 2) {
+    return mergeStages(existing.stages, incomingStages, maxStages).join(STAGE_SEPARATOR);
+  }
+  return incomingStages[0];
 }
 
 export function formatAgo(t, lang = "zh") {
@@ -156,8 +243,44 @@ async function main() {
   }
 
   if (cmd === "set") {
+    let replace = false;
+    const positional = [];
+    for (const a of args) {
+      if (a === "--replace" || a === "-r" || a === "--reset") {
+        replace = true;
+      } else {
+        positional.push(a);
+      }
+    }
+    const [id, status, ...rest] = positional;
+    const targetId = resolveId(id);
+    const incoming = rest.join(" ");
+    let existingTitle = "";
+    if (!replace && splitStages(incoming).length === 1) {
+      try {
+        const c = (await callApi("GetConversation", { conversationId: targetId })).conversation;
+        existingTitle = c?.annotations?.title || "";
+      } catch {
+        existingTitle = "";
+      }
+    }
+    const nextName = resolveSetTitle(existingTitle, incoming, { replace });
+    await setTitle(targetId, status, nextName);
+    return;
+  }
+
+  if (cmd === "stage" || cmd === "append" || cmd === "add") {
     const [id, status, ...rest] = args;
-    await setTitle(resolveId(id), status, rest.join(" "));
+    const targetId = resolveId(id);
+    let existingTitle = "";
+    try {
+      const c = (await callApi("GetConversation", { conversationId: targetId })).conversation;
+      existingTitle = c?.annotations?.title || "";
+    } catch {
+      existingTitle = "";
+    }
+    const nextName = resolveStageTitle(existingTitle, rest.join(" "));
+    await setTitle(targetId, status, nextName);
     return;
   }
 
@@ -173,13 +296,17 @@ async function main() {
     const cs = await listAll(false);
     console.log(
       JSON.stringify(
-        cs.map((c) => ({
-          id: c.id,
-          title: c.annotations?.title || "",
-          first: (c.state?.summary || "").slice(0, 120),
-          run: c.state?.runState,
-          updated: c.state?.updateTime,
-        })),
+        cs.map((c) => {
+          const title = c.annotations?.title || "";
+          return {
+            id: c.id,
+            title,
+            stages: parseTitle(title).stages,
+            first: (c.state?.summary || "").slice(0, 120),
+            run: c.state?.runState,
+            updated: c.state?.updateTime,
+          };
+        }),
         null,
         2,
       ),
